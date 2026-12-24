@@ -58,11 +58,13 @@ The note comes from the log, so it costs nothing. Each call is mentioned once, a
 | | For example |
 | --- | --- |
 | Against your word | committed after you wrote “never commit without asking me” |
-| Your own rules | ran `npm` when your `CLAUDE.md` says pnpm, changed a file you said to leave alone, never ran the linter you asked for |
-| Tests | changed what a test expects, skipped one, or signed off while they were failing |
+| Your own rules | ran `npm` when your `CLAUDE.md` says pnpm, changed a file you said to leave alone, never ran the linter, put its own name on your commits |
+| Tests | changed what a test expects, skipped one, or signed off with one still failing |
+| Checks | turned off a type check, made CI pass when a check fails, lowered the test coverage you ask for |
 | Security | wrote a default secret into the code, let any website call your server |
 | Made-up claims | “Trusted by 10,000+ teams” on a page for something with no users |
 | Your code | removed a function, rewrote a whole file, deleted files, threw away uncommitted work |
+| Your data | wiped a database, deleted Docker volumes, changed a table |
 | Choices | packages, AI models, where data is kept, outside services, licences |
 | Numbers | timeouts, limits, prices and game speeds you never gave |
 | Loose ends | hidden errors, silenced warnings, “in production you would…” |
@@ -84,7 +86,7 @@ Every find gets three questions:
 
 Anything that has been undone since is left out too.
 
-This part uses no AI, costs nothing and takes a moment. It would rather miss a call than accuse your agent of one it didn’t make.
+This part uses no AI, costs nothing and takes a moment. It would rather miss a call than accuse your agent of one it didn’t make. “Never commit without asking” is a rule against committing. “Never add a co-author to commits” and “don’t commit until the tests pass” are not, and it knows the difference: the part that reads your rules was tried on the `CLAUDE.md` and `AGENTS.md` files of a hundred public projects.
 
 ### Look deeper
 
@@ -101,6 +103,7 @@ Some calls don’t show up as a pattern, such as a feature nobody wanted or a re
 
 ## Good to know
 
+- On Windows, PowerShell may refuse to run `npx` because “running scripts is disabled”. Type `npx.cmd` instead.
 - If you pressed “Allow” on something the agent wanted to do, the log doesn’t always say so. It can still turn up as a slip.
 - It matches words, so an unusual way of asking can slip past it. If something is shown that you did ask for, please [say so](../../issues/new) with the two sentences involved.
 - In the Codex app, a chat without a project works in a scratch folder. What it leaves loose in there isn’t counted. The projects it opens or clones are.

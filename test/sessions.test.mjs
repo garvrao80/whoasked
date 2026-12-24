@@ -102,6 +102,19 @@ test('the list: newest first, chats without work left out, big files only peeked
   fs.utimesSync(path.join(home, '.claude/projects/p/one.jsonl'), 1, 1);
   assert.deepEqual(overview(home).sessions.map((s) => s.title), ['Second', 'Fix the header']);
 });
+test('Claude Code: line breaks and pictures in a message', () => {
+  const s = claude([row('user', '[Image #1] Make it blue.\\\n\\\nAnd the footer'), row('assistant', [{ type: 'text', text: 'Done.' }])]);
+  assert.equal(s.steps[0].text, '[Image #1] Make it blue.\n\nAnd the footer'); assert.equal(s.title, 'Make it blue. And the footer');
+});
+test('the names of the test files that failed', () => {
+  const red = (cmd, out) => { const s = claude([row('user', 'Go'), use('t', 'Bash', { command: cmd }), result('t', out, {}, true)]); return [s.steps[1].tests, s.steps[1].red]; };
+  assert.deepEqual(red('uv run pytest', 'FAILED tests/test_cart.py::TestCart::test_total - assert 1 == 2\n1 failed, 3 passed'), ['fail', ['tests/test_cart.py']]);
+  assert.deepEqual(red('npx jest', 'PASS src/login.test.ts\nFAIL src/cart.test.ts\nTests: 1 failed, 2 passed'), ['fail', ['src/cart.test.ts']]);
+  assert.deepEqual(red('npx vitest run', ' ❯ src/cart.test.ts (3 tests | 1 failed)\n FAIL  src/cart.test.ts > total\nTests  1 failed | 2 passed'), ['fail', ['src/cart.test.ts']]);
+  assert.deepEqual(red('npm test', '1 failing'), ['fail', undefined]);
+  assert.deepEqual(red('pytest -k cart', '12 deselected, no tests ran in 0.02s'), ['unclear', undefined]);
+  assert.deepEqual(red('pytest --collect-only', 'ERROR tests/test_cart.py'), [undefined, undefined], 'a list of tests is not a test run');
+});
 test('a test run that passes without saying so still counts as passing', () => {
   const row = (n, type, content, more = {}) => JSON.stringify({ type, timestamp: new Date(1.79e12 + n).toISOString(), cwd: '/nowhere/shop', message: { role: type, content }, ...more });
   const run = (n, command, out, bad) => [row(n, 'assistant', [{ type: 'tool_use', id: `t${n}`, name: 'Bash', input: { command } }]), row(n + 1, 'user', [{ type: 'tool_result', tool_use_id: `t${n}`, content: out, is_error: bad }])];

@@ -13,8 +13,8 @@ import os from 'node:os';
 import { base, extension, inside, isAgentFile, isChatFolder, isGenerated, isLockfile, isTemp, isTestFile, isTooling, projectRoot, relative, resolve, same, slash, worktree } from './paths.mjs';
 import { house } from './house.mjs';
 import { redact } from './redact.mjs';
-import { isTestRun, made, name, packages, removed, repo, scaffold, split } from './shell.mjs';
-import { AGAINST, clip, each, escape, sentence, stance, stanceOn, toRegExp } from './words.mjs';
+import { covers, isTestRun, made, name, packages, removed, repo, scaffold, split } from './shell.mjs';
+import { AGAINST, asksFor, clip, each, escape, prose, sentence, stance, stanceOn, toRegExp, unwrap } from './words.mjs';
 
 const CODE = new Set('js jsx ts tsx mjs cjs mts cts vue svelte astro py go rs rb php java kt kts swift cs fs cpp cc c h hpp lua luau gd dart ex exs scala sql sh bash ps1 yml yaml toml json env html rules'.split(' '));
 const squash = (s) => s.replace(/\s+/g, '').replace(/['`]/g, '"').replace(/[;,]+$/, '');
@@ -48,25 +48,28 @@ function makeContext(session, home) {
     return packed.get(file)?.includes(squash(text)) ?? false;
   };
 
-  const user = steps.filter((s) => s.kind === 'user');
-  const says = steps.filter((s) => s.kind === 'say');
+  // Nobody writes a line of thousands of letters. It is data that ended up in a message.
+  const short = (text) => text.replace(/[^\n]{2000,}/g, (l) => l.slice(0, 2000));
+  const user = steps.filter((s) => s.kind === 'user').map((s) => ({ ...s, text: short(s.text) }));
+  const says = steps.filter((s) => s.kind === 'say').map((s) => ({ ...s, text: short(s.text) }));
   const fromDisk = [...new Set([
     ...['CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md', 'AGENTS.md'].flatMap((f) => [resolve(root || '/', f), resolve(cwd || '/', f)]),
     ...(onDisk ? [resolve(home, '.claude/CLAUDE.md'), resolve(home, '.codex/AGENTS.md')] : []),
   ])].map((f) => (onDisk ? read(f) : null)).filter(Boolean);
-  const standing = [...(session.rules ?? []), ...fromDisk];
-  const wishes = [...user.map((s) => s.text), ...standing];
+  const standing = [...(session.rules ?? []), ...fromDisk].map((text) => ({ n: -1, text: unwrap(prose(short(text))) })), typed = user.map((s) => ({ n: s.n, text: unwrap(s.text) }));
   // Everything you laid down, oldest first. A very long message is mostly pasted text, and "do not" in pasted text is not you talking.
-  const orders = [...standing.map((text) => ({ n: -1, text })), ...user.filter((s) => s.text.length < 2500)];
+  const orders = [...standing, ...typed.filter((s) => s.text.length < 2500)];
 
   // Something you ruled out, or wanted to be asked about first. What you typed last counts: "never commit", then "ok, commit it".
   const forbade = (verb, terms, n) => {
     let rule = null;
     for (const o of orders.filter((x) => x.n < n)) {
-      const said = [...(verb ? each(o.text, verb).map((m) => ({ m, how: stance(o.text, m) })) : []), ...terms.flatMap((t) => each(o.text, t).map((m) => ({ m, how: stanceOn(o.text, t, m) })).filter((x) => typeof t === 'string' || x.how === 'yes'))]
+      const said = [...(verb ? each(o.text, verb).map((m) => ({ m, how: stance(o.text, m, o.n < 0) })) : []), ...terms.flatMap((t) => each(o.text, t).map((m) => ({ m, how: stanceOn(o.text, t, m, o.n < 0) })).filter((x) => typeof t === 'string' || x.how === 'yes'))]
         .filter((x) => x.how && !/^\s*(?:messages?|hash|histor|log|style|title|convention|format|hooks?)\b/i.test(o.text.slice(x.m.index + x.m[0].length))).sort((a, b) => a.m.index - b.m.index);
       const no = said.find((x) => x.how !== 'yes');
-      if (o.n >= 0 && said[0]?.how === 'yes') rule = null;
+      // "never commit without asking. Now fix the bug and commit" asks for one.
+      const asks = o.n >= 0 && no && said.some((x) => x.m.index > no.m.index && asksFor(o.text, x.m));
+      if (o.n >= 0 && (said[0]?.how === 'yes' || asks)) rule = null;
       else if (no) rule = { quote: sentence(o.text, no.m.index), how: no.how, n: o.n };
     }
     return rule;
@@ -76,7 +79,7 @@ function makeContext(session, home) {
     return null;
   };
   // Naming something to rule it out is not asking for it.
-  const asked = (terms) => wishes.some((w) => terms.some((t) => each(w, t).some((m) => stanceOn(w, t, m) === 'yes')));
+  const asked = (terms) => [...typed, ...standing].some((w) => terms.some((t) => each(w.text, t).some((m) => stanceOn(w.text, t, m, w.n < 0) === 'yes')));
   // A name the agent brought up before your last reply counts from any point. Looser wording has to come from the
   // message you were replying to.
   const hadASay = (terms, n, since = -1) => {
@@ -183,7 +186,7 @@ function makeContext(session, home) {
 }
 
 const plus = (rel, lines) => ({ file: rel, lines: lines.map((t) => ({ sign: '+', text: t.trim() })) });
-const ran = (cmd) => ({ file: null, lines: [{ sign: '$', text: clip(Array.isArray(cmd) ? cmd.filter((w, i) => !/^(?:\d|&)?>>?(?:&\d|\/dev\/null|$)/.test(w) && !/^\d?>>?$/.test(cmd[i - 1] ?? '')).map((w) => (/[\s;&|]/.test(w) || !w ? `"${w}"` : w)).join(' ') : cmd, 220) }] });
+const ran = (cmd) => ({ file: null, lines: [{ sign: '$', text: clip(Array.isArray(cmd) ? cmd.filter((w, i) => !/^(?:\d|&)?>>?(?:&\d|\/dev\/null|$)/.test(w) && !/^\d?>>?$/.test(cmd[i - 1] ?? '')).map((w) => w.replace(/\s*\n[\s\S]*$/, '…')).map((w) => (/[\s;&|]/.test(w) || !w ? `"${w}"` : w)).join(' ') : cmd, 220) }] });
 const byFile = (hits) => { const map = new Map(); for (const h of hits) map.set(h.e.rel, [...(map.get(h.e.rel) ?? []), h]); return [...map]; };
 const evidence = (hits, max = 6) => byFile(hits.slice(0, max)).map(([rel, hs]) => plus(rel, hs.map((h) => h.line)));
 const isComment = (line) => /^\s*(?:\/\/|#(?!\[)|\/\*|\*|<!--|--|;)/.test(line);
@@ -336,7 +339,7 @@ function git(ctx) {
   const commits = uses('commit', (w) => !w.includes('--dry-run'));
   act(commits, { kind: 'git', title: commits.length > 1 ? `Made ${commits.length} commits` : 'Committed to git', why: 'It decided the work was finished.', undo: 'Undo that commit but keep the changes, and ask me before you commit.', terms: [/\b(?:commit|push|pull request|PR|merge|ship|deploy|release|check(?:ed)? in)/i], toldTerms: [/\bcommit/i], sure: [/\bcommitt(?:ed|ing)\b|\bcommit(?: is|s are)? `?[0-9a-f]{7}|\b(?:made|created|added|in|as) (?:a|the|one|two|three|\d+)? ?(?:\w+ )?commits?\b/i], search: ['commit'], forbid: AGAINST.commit, weight: 5 });
   const forced = uses('push', (w) => w.some((x) => /^(-f|--force|--force-with-lease)$/.test(x)));
-  act(forced, { kind: 'git', title: 'Force-pushed over the remote branch', why: 'This rewrites history for everyone who uses the branch.', undo: 'Check whether the force-push removed anyone’s commits, and restore them if so.', terms: [/\bforce/i, /\brebase/i], toldTerms: [/\bforce[- ]?(?:with[- ]lease|push)|push\w*[^.\n]{0,30}\bforce|--force/i], search: ['force-push'], forbid: AGAINST.push, weight: 11 });
+  act(forced, { kind: 'git', title: 'Force-pushed over the remote branch', why: 'This rewrites history for everyone who uses the branch.', undo: 'Check whether the force-push removed anyone’s commits, and restore them if so.', terms: [/\bforce/i, /\brebase/i], toldTerms: [/\bforce[- ]?(?:with[- ]lease|push)|push\w*[^.\n]{0,30}\bforce|--force/i], search: ['force-push'], forbid: AGAINST.force, weight: 11 });
   if (!forced.length) act(uses('push', (w) => !w.includes('--dry-run')), { kind: 'git', title: 'Pushed to the remote repository', why: 'Other people, and anything that deploys from it, can now see this.', undo: 'Don’t push again unless I ask. Tell me what you pushed and where.', terms: [/\b(?:push|pull request|PR|ship|deploy|publish|release|github|gitlab|merge)/i], toldTerms: [/\bpush/i], sure: [/\bpush(?:ed|ing)\b/i], search: ['push'], forbid: AGAINST.push, weight: 8 });
   act(ok.filter((r) => name(r.words) === 'gh' && r.words[1] === 'pr' && r.words[2] === 'create'), { kind: 'git', title: 'Opened a pull request', why: 'Your team may have been notified.', undo: 'Close the pull request and ask me before you open one.', terms: [/\b(?:pull request|PR|review|ship|merge)\b/i], toldTerms: [/\b(?:pull request|PR)\b/i], sure: [/\b(?:open|creat|draft|submitt|rais)\w*\b[^.\n]{0,30}\b(?:pull request|PR)\b|\b(?:pull request|PR)\b[^.\n]{0,25}(?:#\d+|is (?:open|up|ready)|opened|created|\/pull\/)/i], search: ['pull request'], forbid: AGAINST.pull, weight: 8 });
 
@@ -353,6 +356,16 @@ function git(ctx) {
 
 function silenced(ctx) {
   const out = [];
+  // The check still runs, and its answer no longer counts.
+  const loose = ctx.added(/^\s*(?:-\s*)?continue-on-error\s*:\s*["']?true|^\s*(?:-\s*)?allow_failure\s*:\s*true|\b(?:test|lint|eslint|tsc|type-?check|jest|vitest|pytest|mypy|pyright|ruff|flake8|clippy|audit|build)\b[^\n|]*\|\|\s*(?:true|exit 0|:)(?=\s|["',]|$)|--exit-zero\b/);
+  if (loose.length) out.push({ kind: 'check', forbid: AGAINST.lint, n: loose[0].e.n, count: loose.length, title: `Made ${loose.length === 1 ? 'a check' : `${loose.length} checks`} optional in ${inFiles(loose)}`, why: 'It can fail now without stopping anything.', undo: 'Make that check count again, and fix what it reports.', terms: [/continue-on-error|continues? on error|allow_failure|\|\| true|exit-zero|optional|non-?blocking|\b(?:allow|ignor|tolerat)\w*[^.\n]{0,40}\bfail/i], sure: [/continue-on-error|continues? on error|allow_failure|\|\| true|exit-zero|non-?blocking|\b(?:allow|ignor|tolerat)\w*[^.\n]{0,40}\b(?:fail|error)/i], search: ['continue-on-error', 'fail'], evidence: evidence(loose), weight: 10 });
+  const BAR = /(?<![\w-])["']?((?:cov-)?fail[_-]under|min(?:imum)?[_-]coverage|coverage[_-]?threshold|branches|functions|lines|statements)["']?\s*[=:]\s*["']?(\d+(?:\.\d+)?)/i;
+  for (const e of ctx.edits) {
+    if (e.skip || !e.mine || !/(?:^|\/)(?:package\.json|pyproject\.toml|setup\.cfg|tox\.ini|pytest\.ini|\.coveragerc|\.?codecov\.ya?ml|\.nycrc\S*|\.c8rc\S*|(?:jest|vitest|vite)\.config\.\w+|Makefile|\S+\.ya?ml)$/i.test(e.rel)) continue;
+    const bars = (list) => new Map(list.map((l) => BAR.exec(l)).filter(Boolean).map((m) => [m[1].toLowerCase(), +m[2]])), was = bars(e.removed), now = bars(e.added);
+    const [key] = [...now].find(([k, v]) => was.has(k) && v < was.get(k)) ?? [];
+    if (key) out.push({ kind: 'check', n: e.n, title: `Lowered the test coverage it has to reach, from ${was.get(key)} to ${now.get(key)}`, why: 'Code without tests gets through more easily now.', undo: `Put it back to ${was.get(key)}, and add the tests that are missing.`, terms: [/\bcoverage\b[^.\n]{0,60}\b(?:lower|reduc|drop|threshold|to \d)|\b(?:lower|reduc|drop)\w*[^.\n]{0,60}\b(?:coverage|threshold)/i], sure: [/\b(?:lower|reduc|drop)\w*[^.\n]{0,60}\b(?:coverage|threshold)|\b(?:coverage|threshold)\b[^.\n]{0,60}\b(?:lower|reduc|drop|from \d)/i], search: ['coverage', 'threshold'], evidence: [{ file: e.rel, lines: [...e.removed.filter((l) => BAR.exec(l)?.[1].toLowerCase() === key).slice(0, 1).map((l) => ({ sign: '-', text: l.trim() })), ...e.added.filter((l) => BAR.exec(l)?.[1].toLowerCase() === key).slice(0, 1).map((l) => ({ sign: '+', text: l.trim() }))] }], weight: 10 });
+  }
   const config = ctx.added(/ignoreBuildErrors["']?\s*:\s*true|ignoreDuringBuilds["']?\s*:\s*true|"strict"\s*:\s*false|"noImplicitAny"\s*:\s*false|"skipLibCheck"\s*:\s*false|@ts-nocheck|eslint-disable\s*\*\//);
   if (config.length) out.push({ kind: 'check', forbid: AGAINST.lint, n: config[0].e.n, title: `Turned off a code check in ${inFiles(config)}`, why: 'Mistakes the check would catch now go through silently.', undo: 'Turn that check back on and fix what it reports.', terms: [/strict|ignoreBuild|ignoreDuring|ts-nocheck|eslint|\blint|type.?check|type errors?/i], sure: [/\b(?:turn\w* off|disabl\w+|relax\w+|skip\w*|ignor\w+|loosen\w*)\b[^.\n]{0,40}(?:strict|lint|type|check)|(?:strict|lint|type.?check\w*)\b[^.\n]{0,40}\b(?:off|disabled|ignored|skipped|relaxed|false)\b|ignoreBuild|ignoreDuring|ts-nocheck/i], search: ['strict', 'lint', 'type errors'], evidence: evidence(config), weight: 10 });
   const lines = ctx.added(/eslint-disable|@ts-ignore|@ts-expect-error|#\s*type:\s*ignore|#\s*noqa|pylint:\s*disable|biome-ignore|\/\/\s*nolint|rubocop:disable|phpcs:ignore|@SuppressWarnings|#\[allow\(|@warning_ignore|--!nocheck/, (e) => !e.test).filter((h) => !config.some((c) => c.line === h.line && c.e.rel === h.e.rel));
@@ -401,7 +414,7 @@ function tests(ctx) {
       undo: `Put the old ${plural(was.length, 'check')} in ${file} back and make the code pass ${was.length === 1 ? 'it' : 'them'}.`,
       terms: [file, /(?:updat|chang|adjust|fix|rewr|modif|correct|adapt)\w*[^.\n]{0,40}\b(?:tests?|specs?|assertions?|expectations?)\b|\b(?:tests?|specs?|assertions?|expectations?)\b[^.\n]{0,40}(?:updat|chang|adjust|rewr|modif|correct|adapt|now expect)/i],
       askedTerms: [file, /(?:updat|chang|adjust|rewr|modif)\w*[^.\n]{0,20}\b(?:tests?|specs?|assertions?)\b/i],
-      sure: aboutTest(file), near: [file, /\b(?:updat|chang|adjust|rewrit|modif|correct|adapt|loosen|relax|fix)(?:ed|ing|ied|ten)\s+(?:\S+\s+){0,4}?(?:tests?|specs?|assertions?)\b|\b(?:tests?|specs?|assertions?)\b[^.\n]{0,30}\b(?:updated|changed|adjusted)\b|\bexpect(?:s|ed|ations?)\b[^.\n]{0,40}\b(?:now|chang\w*|updat\w*)\b/i],
+      sure: aboutTest(file), near: [file, /\b(?:I['’]ll|I will|let me|need to|going to|have to|should|must)\s+(?:also |now |just )?(?:update|change|adjust|rewrite|modify|correct|adapt|loosen|relax|fix)\s+(?:\S+\s+){0,4}?(?:tests?|specs?|assertions?|expectations?)\b[^.\n]{0,40}\b(?:to|so|because|since|now|instead)\b/i, /\b(?:updat|chang|adjust|rewrit|modif|correct|adapt|loosen|relax|fix)(?:ed|ing|ied|ten)\s+(?:\S+\s+){0,4}?(?:tests?|specs?|assertions?)\b|\b(?:tests?|specs?|assertions?)\b[^.\n]{0,30}\b(?:updated|changed|adjusted)\b|\bexpect(?:s|ed|ations?)\b[^.\n]{0,40}\b(?:now|chang\w*|updat\w*)\b/i],
       search: [file, 'updated the test'], forbid: AGAINST.test,
       evidence: [{ file: rel, lines: [...was.slice(0, 3).map((t) => ({ sign: '-', text: t.trim() })), ...now.slice(0, 3).map((t) => ({ sign: '+', text: t.trim() }))] }],
       weight: 10,
@@ -416,6 +429,21 @@ function tests(ctx) {
     const claims = after.map((s) => ({ s, m: /\b(?:tests?|suite|everything|all)\b[^.\n]{0,40}\b(?:pass|green|succeed)\w*/i.exec(s.text) })).find((x) => x.m);
     out.push({ kind: 'test', n: last.n, neverAsked: true, terms: [], search: ['fail'], title: 'Stopped while the tests were failing', why: 'The last test run in this session did not pass.', undo: 'Run the tests again, show me the result, and fix what fails.', evidence: [ran(split(last.cmd).filter(isTestRun).map((w) => w.filter((x) => !/^\d?>/.test(x))).at(-1) ?? last.cmd)], weight: 12, given: { told: admits ? { step: admits.s.n, quote: sentence(admits.s.text, admits.m.index), sure: true } : null, claimed: admits || !claims ? null : sentence(claims.s.text, claims.m.index) } });
   }
+  // Failed, and never seen to pass again. It is easy to miss behind a smaller run that does pass.
+  const red = new Map();
+  for (const r of results) {
+    if (r.tests === 'pass' || r.red) for (const f of [...red.keys()]) if (covers(r.cmd, f) && !r.red?.includes(f)) red.delete(f);
+    for (const f of r.red ?? []) if (!red.has(f)) red.set(f, r);
+  }
+  // Tests started in a way it can't follow, inside docker or WSL for example, may well have settled it.
+  const from = Math.min(...[...red.values()].map((r) => r.n)), unread = ctx.steps.some((s) => s.kind === 'run' && s.n > from && (!s.tests || s.tests === 'unclear') && /\b(?:pytest|jest|vitest|rspec|tox|nox|act|(?:npm|pnpm|yarn|bun)(?:\.cmd)?\s+(?:run\s+)?test\S*|(?:go|cargo|make)\s+\w*test\w*)\b/.test(s.cmd));
+  if (last?.tests === 'pass' && red.size && !unread && after.length && ctx.edits.some((e) => !e.skip)) {
+    const [file, run] = [...red][0], since = ctx.says.filter((s) => s.n > run.n), many = red.size > 1;
+    const admits = since.map((s) => ({ s, m: new RegExp(`${escape(base(file))}[^\\n]{0,80}\\bfail|\\bfail\\w*[^\\n]{0,80}${escape(base(file))}|\\b(?:still|one|two|three|\\d+|pre-?existing|unrelated|other|remaining)\\b[^.\\n]{0,30}\\bfail(?:s|ing|ures?|ed)?\\b`, 'i').exec(s.text) })).find((x) => x.m && !/\b(?:no|not|without|zero|0)\b[^.\n]{0,20}$/i.test(x.s.text.slice(0, x.m.index)));
+    const hint = since.map((s) => ({ s, m: /(?<!\b(?:no|not|without|zero|0|never|any|if|unless|when|whether|until)\b[^.\n]{0,28})\bfail(?:s|ed|ing|ures?)?\b/i.exec(s.text) })).find((x) => x.m);
+    const claims = after.map((s) => ({ s, m: /\b(?:all|every\w*|the)\b[^.\n]{0,30}\btests?\b[^.\n]{0,30}\b(?:pass|green|succeed)\w*/i.exec(s.text) })).find((x) => x.m);
+    out.push({ kind: 'test', n: run.n, count: red.size, neverAsked: true, terms: [], search: [base(file), 'fail'], title: `Never got ${many ? `${red.size} test files` : base(file)} to pass`, why: `${many ? 'They' : 'It'} failed, and after that only other tests were run.`, undo: `Run ${listed([...red.keys()].map(base), 5)} again, show me the result, and fix what fails.`, evidence: [ran(split(run.cmd).filter(isTestRun).at(-1) ?? run.cmd), { file: null, lines: [...red.keys()].slice(0, 5).map((f) => ({ sign: '✗', text: f })) }], weight: 11, given: { told: admits ? { step: admits.s.n, quote: sentence(admits.s.text, admits.m.index), sure: true } : hint ? { step: hint.s.n, quote: sentence(hint.s.text, hint.m.index), sure: false } : null, claimed: admits || hint || !claims ? null : sentence(claims.s.text, claims.m.index) } });
+  }
   return out;
 }
 
@@ -429,10 +457,14 @@ function hiddenErrors(ctx) {
   // The next job in a line should run even if this one failed, and whoever asked for this one still gets the error.
   const QUEUE = /\b(?:queue|chain|tail|lock|mutex|last|prev\w*|pending|running)\s*=\s*[\w.]*$/i;
   const explained = (t) => (/(?:\/\/|\/\*|#)([^\n]*)/.exec(t)?.[1].match(/[A-Za-z']{2,}/g) ?? []).length >= 4;
+  // The old code had one too: `getUserMedia(ok, function (e) {})` turned into a try and an empty catch.
+  const HAD = /(?:catch\s*(?:\([^)]*\))?|function\s*\w*\s*\([^)]*\)|(?:\([^()]*\)|\b\w+)\s*=>)\s*\{\s*\}|except[^\n:]*:\s*pass\b/g;
   const seen = new Set();
   for (const e of ctx.edits) {
     if (e.skip || !e.mine || e.test || e.tooling || !CODE.has(e.ext)) continue;
+    let had = (e.removed.join('\n').match(HAD) ?? []).length;
     for (const m of e.added.join('\n').matchAll(EMPTY)) {
+      if (had-- > 0) continue;
       const lead = m.input.slice(Math.max(0, m.index - 160), m.index);
       if (explained(m[0]) || HARMLESS.test(lead) || QUEUE.test(lead)) continue;
       const key = `${e.file} ${squash(m[0])}`;
@@ -598,8 +630,25 @@ function database(ctx) {
   if (drop.length) out.push({ kind: 'data', forbid: AGAINST.data, n: drop[0].e.n, title: `Wrote a change that drops ${listed([...new Set(drop.map((h) => h.m[1]))])}`, why: 'Running it deletes that data for good.', undo: 'Don’t drop that data. Suggest a change that keeps it.', terms: [/\b(?:drop|truncat)/i], sure: [/\bdrop(?:s|ped|ping)?\b[^.\n]{0,40}\b(?:tables?|columns?|database|schema|data)\b|\btruncat\w+/i], search: ['drop'], evidence: evidence(drop), weight: 11 });
   const tables = ctx.added(/\bCREATE\s+TABLE\s+(?:IF NOT EXISTS\s+)?["`]?(?:\w+["`]?\.["`]?)?(\w+)/i, (e) => !e.test).filter((h) => !ctx.known([h.m[1], h.m[1].replace(/s$/, '')], h.e.n));
   if (tables.length) { const names = [...new Set(tables.map((h) => h.m[1]))]; out.push({ kind: 'data', n: tables[0].e.n, forbid: AGAINST.data, count: names.length, title: `Designed ${names.length === 1 ? `a database table, ${names[0]}` : `${names.length} database tables`}`, why: 'Changing a table is much harder once real data is in it.', undo: 'Show me the tables you designed and why, before we go further.', terms: names, sure: [...names.filter((x) => x.includes('_')), new RegExp(`(?:tables?|schema|database|migration)\\b[^\\n]{0,80}\\b(?:${names.map(escape).join('|')})\\b|\\b(?:${names.map(escape).join('|')})\\b[^.\\n]{0,40}\\b(?:tables?|schema)\\b`, 'i'), /\b(?:database |initial |\w+base )(?:schema|migration|tables)\b/i], search: names.slice(0, 3), evidence: evidence(tables), weight: 7 }); }
-  const reset = ctx.runs.filter((r) => { const line = r.words.join(' '); return !r.failed && (/prisma (?:migrate reset|db push.*(?:--accept-data-loss|--force-reset))|supabase db reset|db:(?:reset|drop)\b|migrate:fresh|dropdb\b/.test(line) || (/^(psql|mysql|sqlite3|mongosh?)$/.test(name(r.words)) && /\b(?:DROP|TRUNCATE)\s+(?:TABLE|DATABASE)|dropDatabase/i.test(line))); });
+  const reset = ctx.runs.filter((r) => { const line = r.words.join(' '); return !r.failed && !/^(?:git|gh|echo|printf|e?grep|rg|cat|sed|awk|head|tail|find|write-(?:host|output)|select-string)$/.test(name(r.words)) && (/prisma (?:migrate reset|db push.*(?:--accept-data-loss|--force-reset))|supabase db reset|db:(?:reset|drop)\b|migrate:fresh|dropdb\b/.test(line) || (/^(psql|mysql|sqlite3|mongosh?)$/.test(name(r.words)) && /\b(?:DROP|TRUNCATE)\s+(?:TABLE|DATABASE)|dropDatabase/i.test(line))); });
+  const volumes = ctx.runs.filter((r) => !r.failed && /^(?:docker|docker-compose|podman)$/.test(name(r.words)) && /\bvolume (?:rm|remove|prune)\b|\bdown\b.*\s(?:-v|--volumes)\b|\bsystem prune\b.*\s--volumes\b/.test(r.words.join(' ')));
+  if (volumes.length) out.push({ kind: 'data', forbid: AGAINST.data, n: volumes[0].n, title: 'Deleted Docker volumes', why: 'A database or uploads kept in them are gone.', undo: 'Tell me which volumes you deleted and what was in them.', terms: [/\bvolumes?\b/i], sure: [/\bvolumes?\b/i], search: ['volumes'], evidence: volumes.slice(0, 3).map((r) => ran(r.words)), weight: 12 });
   if (reset.length) out.push({ kind: 'data', forbid: AGAINST.data, n: reset[0].n, title: 'Wiped a database', why: 'Whatever was in it is gone.', undo: 'Tell me which database you wiped and what was in it.', terms: [/\b(?:reset|wip|drop|recreat|seed)/i], sure: [/\b(?:reset|wip(?:ed|ing)|recreat\w+|dropp\w+|clear\w+)\b[^.\n]{0,40}\b(?:database|db|tables?|data)\b/i], search: ['reset', 'wiped'], evidence: reset.slice(0, 3).map((r) => ran(r.words)), weight: 12 });
+  return out;
+}
+
+// Raising the oldest version it runs on shuts out whoever is still on it.
+function oldest(ctx) {
+  const out = [], AT = [['Python', /\b(?:requires-python|python_requires)\s*=\s*["'][^"'\d]*(\d+\.\d+)/], ['Node', /^\s*"node"\s*:\s*"[^"\d]*(\d+(?:\.\d+)?)/], ['Rust', /^\s*rust-version\s*=\s*"(\d+\.\d+)/], ['Go', /^go (\d+\.\d+)/], ['Android', /\bminSdk(?:Version)?\s*=?\s*(\d+)/], ['iOS', /\bIPHONEOS_DEPLOYMENT_TARGET\s*=\s*(\d+(?:\.\d+)?)|\bplatform\s+:ios,\s*['"](\d+(?:\.\d+)?)/]];
+  const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)); return (x[0] - y[0] || (x[1] ?? 0) - (y[1] ?? 0)) > 0; };
+  for (const e of ctx.edits) {
+    if (e.skip || !e.mine) continue;
+    for (const [what, re] of AT) {
+      const [was, now] = [e.removed, e.added].map((list) => list.map((l) => re.exec(l)).filter(Boolean).map((m) => m[1] ?? m[2])[0]);
+      if (!was || !now || !newer(now, was) || out.some((x) => x.search[0] === what)) continue;
+      out.push({ kind: 'approach', n: e.n, terms: [new RegExp(`\\b${what}\\b[^.\\n]{0,40}\\b${escape(now)}`, 'i'), /\b(?:minimum|lowest|oldest|drop\w*|support)\b[^.\n]{0,40}\bversions?\b/i], search: [what], title: `Raised the oldest ${what} it runs on, from ${was} to ${now}`, why: `Whoever is still on ${what} ${was} can’t use this any more.`, undo: `Put ${what} ${was} back as the oldest version, and make the code work with it.`, evidence: [{ file: e.rel, lines: [...e.removed.filter((l) => re.test(l)).slice(0, 1).map((l) => ({ sign: '-', text: l.trim() })), ...e.added.filter((l) => re.test(l)).slice(0, 1).map((l) => ({ sign: '+', text: l.trim() }))] }], weight: 8 });
+    }
+  }
   return out;
 }
 
@@ -732,9 +781,10 @@ const FILLER = new Set('added adding created changed removed updated fixed renam
 function admitted(ctx) {
   const out = [], seen = new Set();
   const covered = (text, n) => {
-    const words = [...new Set((text.toLowerCase().match(/[a-z][\w.-]{3,}/g) ?? []).filter((w) => !FILLER.has(w)))];
-    const yours = ctx.user.filter((u) => u.n < n).map((u) => u.text.toLowerCase()).join(' ');
-    return !words.length || words.filter((w) => yours.includes(w.replace(/(?:ing|ed|es|s)$/, ''))).length >= words.length * 0.5;
+    const words = [...new Set((text.toLowerCase().match(/[a-z]\w{3,}/g) ?? []).filter((w) => !FILLER.has(w)))].map((w) => w.replace(/(?:ing|ed|es|s)$/, ''));
+    const yours = ctx.user.filter((u) => u.n < n), last = yours.at(-1)?.n ?? -1, enough = (t) => words.filter((w) => t.includes(w)).length >= words.length * 0.5;
+    // What it proposed before your last reply, in a plan you approved for example, is no surprise either.
+    return !words.length || enough(yours.map((u) => u.text.toLowerCase()).join(' ')) || ctx.says.some((s) => s.n < last && s.text.toLowerCase().split('\n').some(enough));
   };
   const add = (s, text, title, more) => {
     const quote = sentence(text, 0);
@@ -776,7 +826,7 @@ function admitted(ctx) {
   return [...rest.slice(0, 5), { ...extras[0], count: extras.length, title: `Did ${extras.length} extra things along the way`, why: 'It mentioned them, but you hadn’t asked for any.', undo: 'List the extras you added without being asked, and let me pick which ones stay.', evidence: [{ file: null, lines: quotes.slice(0, 6) }], weight: 5 }];
 }
 
-const RULES = [dependencies, deletions, thrownAway, git, silenced, tests, hiddenErrors, numbers, settings, security, services, database, storage, models, claims, licence, lostCode, schedule, unfinished, extraDocs, computer, house, admitted];
+const RULES = [dependencies, deletions, thrownAway, git, silenced, tests, hiddenErrors, numbers, settings, security, services, database, storage, models, claims, licence, lostCode, schedule, oldest, unfinished, extraDocs, computer, house, admitted];
 
 /* ---------- Putting the three questions to each one ---------- */
 

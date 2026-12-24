@@ -1,13 +1,19 @@
 // Understands just enough shell to tell what an agent ran. Bash, Git Bash, PowerShell and cmd, loosely. Runs nothing.
 
+import { base, slash } from './paths.mjs';
+
 const unextended = (w) => w.replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat|ps1)$/i, '').toLowerCase();
 
 const HEREDOC = /<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1([^\n]*)\n([\s\S]*?)\n[ \t]*\2(?=\s|$)/g;
 const HERESTRING = /@(['"])[ \t]*\r?\n[\s\S]*?\r?\n\1@/g;
 
+// git commit -m "$(cat <<'EOF' ... EOF)" and -m @'...'@: the text is the message.
+const SAID = /(["']?)\$\(\s*cat\s+<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\2[ \t]*\n([\s\S]*?)\n[ \t]*\3[ \t]*\n?\s*\)\1/g, SAID_PS = /((?:^|\s)(?:-a?m|--message|--body|-Body)[ \t=]+)@(['"])[ \t]*\r?\n([\s\S]*?)\r?\n\2@/g;
+const quoted = (s) => `"${s.replace(/["`$\\]/g, (c) => `\\${c}`)}"`;
+
 // One command line as a list of simple commands, each a list of words with the quotes taken off.
 export function split(cmd) {
-  const text = String(cmd ?? '').replace(HEREDOC, '$3').replace(HERESTRING, "''").replace(/[\\`]\r?\n/g, ' ');
+  const text = String(cmd ?? '').replace(SAID, (_, q, __, ___, body) => quoted(body)).replace(SAID_PS, (_, flag, __, body) => flag + quoted(body)).replace(HEREDOC, '$3').replace(HERESTRING, "''").replace(/[\\`]\r?\n/g, ' ');
   const out = [];
   let words = [], word = '', open = false, quote = '';
   const endWord = () => { if (open) words.push(word); word = ''; open = false; };
@@ -41,12 +47,12 @@ function bare(words) {
 
 export const name = (words) => unextended(words[0] ?? '');
 const plain = (words) => words.filter((w) => !w.startsWith('-'));
-const isRedirect = (w) => /^(?:\d|&)?>>?/.test(w);
+const isRedirect = (w) => /^(?:\d|&|\*)?>>?/.test(w);
 
 function withoutRedirects(words) {
   const out = [];
   for (let i = 0; i < words.length; i++) {
-    if (isRedirect(words[i])) { if (/^(?:\d|&)?>>?$/.test(words[i])) i++; continue; }
+    if (isRedirect(words[i])) { if (/^(?:\d|&|\*)?>>?$/.test(words[i])) i++; continue; }
     if (words[i] === '<') { i++; continue; }
     out.push(words[i]);
   }
@@ -202,7 +208,18 @@ export function writesByHand(cmd) {
   return all.some((w) => AUTHORS.test(name(w))) && !all.some((w) => (name(w) === 'git' && BRINGS_IN.test(plain(w.slice(1))[0] ?? '')) || packages(w) || scaffold(w));
 }
 
+// Did this test run take in that file? With no names given it runs everything.
+export function covers(cmd, file) {
+  return split(cmd).filter(isTestRun).map(withoutRedirects).some((words) => {
+    const at = words.findLastIndex((w) => /^(?:pytest|unittest|jest|vitest|mocha|ava|rspec|test(?::[\w:-]+)?|t|playwright|--test)$/.test(w)), rest = words.slice(at + 1).filter((w) => !/^(?:--|run|watch|discover)$/.test(w));
+    const names = rest.filter((w) => !w.startsWith('-')).map((w) => slash(w.split('::')[0]).replace(/^\.\//, '').replace(/\/?(?:\.\.\.)?$/, '')), hit = names.some((n) => !n || n === '.' || slash(file).includes(n) || base(n) === base(file));
+    // Picking tests by name says nothing about the other files.
+    return hit || (!names.length && !rest.some((w) => /^(?:-k|-m|-t|-g|--grep|--testNamePattern|--test-name-pattern|--filter)(?:=|$)/.test(w)));
+  });
+}
+
 export const isTestRun = (words) => {
   const line = [name(words), ...words.slice(1)].join(' ');
+  if (/\s--(?:collect-only|co|markers|fixtures|list(?:Tests)?|help|version|showConfig)\b/.test(line)) return false;
   return /^(npm|pnpm|yarn|bun)( run)? (t|test\S*|vitest|jest)\b|^(npx |bunx |pnpm exec |yarn )?(jest|vitest|mocha|ava|playwright test|cypress run|karma)\b|^node .*--test\b|^(python\d? -m )?(pytest|unittest)\b|^(uv|poetry) run pytest\b|^(go|cargo|dotnet|mix|rails|swift|flutter|deno|make|gradle|gradlew|mvn) test\b|^(rspec|phpunit|ctest)\b/.test(line);
 };

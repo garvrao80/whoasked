@@ -4,7 +4,8 @@
 //   user  { text }                                    something you typed, or an answer you picked
 //   say   { text }                                    something the agent wrote to you
 //   edit  { file, added[], removed[], create, gone, was }  a file change that went through; was is its old length in lines
-//   run   { cmd, dir, failed, tests }                 a shell command; tests is 'pass', 'fail' or 'unclear' when it ran them
+//   run   { cmd, dir, failed, tests, red }            a shell command; tests is 'pass', 'fail' or 'unclear' when it ran them, and red
+//                                                     names the test files that failed
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +14,7 @@ import { fromFileUrl, isLockfile, resolve } from './paths.mjs';
 import { heredocs, isTestRun, name, split, writesByHand } from './shell.mjs';
 
 const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
-const titled = (s) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > 80 ? `${t.slice(0, 80).replace(/\s+\S*$/, '').replace(/[\s.,;:!?]+$/, '')}…` : t.replace(/(?<=\w)\.$/, ''); };
+const titled = (s) => { const t = s.replace(/\[Image #\d+\]/g, ' ').replace(/\s+/g, ' ').trim(); return t.length > 80 ? `${t.slice(0, 80).replace(/\s+\S*$/, '').replace(/[\s.,;:!?]+$/, '')}…` : t.replace(/(?<=\w)\.$/, ''); };
 const lines = (s) => String(s ?? '').replace(/\r\n/g, '\n').split('\n');
 const list = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
 const textOf = (c) => typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => b?.text ?? '').filter(Boolean).join('\n') : '';
@@ -42,6 +43,8 @@ function typed(text) {
   const t = String(text ?? '')
     .replace(/<(system-reminder|ide_\w+|pasted_content\w*|environment_context|user_instructions|turn_aborted|local-command-\w+|command-\w+|bash-\w+|task-notification)\b[^>]*>[\s\S]*?<\/\1>/g, '')
     .split(/^## My request(?: for Codex)?:\s*$/m).at(-1)
+    // Claude Code writes a line break in a message as a backslash and a line break.
+    .replace(/\\\r?\n/g, '\n')
     .trim();
   if (/^\[Request interrupted/.test(t) || /^<[a-z]+[-_][\w-]*[\s>]/i.test(t) || /^# AGENTS\.md instructions/.test(t)) return '';
   return t;
@@ -77,11 +80,19 @@ function testResult(cmd, output, failed) {
   const all = split(cmd).filter((w) => !/^(?:cd|set-location|pushd|popd|export|set)$/.test(name(w)));
   if (!all.some(isTestRun)) return undefined;
   const out = String(output ?? '');
-  if (/^\s*(?:# fail [1-9]|not ok \d|FAILED\b|FAIL\b)|\b[1-9]\d* (?:failed|failing|failures?)\b|\bFAILED \((?:failures|errors)=/m.test(out)) return 'fail';
-  if (/^\s*# fail 0\b|\b[1-9]\d* (?:passed|passing)\b|^ok\s+\S+|^OK\b|test result: ok/m.test(out)) return 'pass';
+  if (/\bno tests? (?:ran|found|collected)|\bno test files found|\bcollected 0 items\b/i.test(out) && !/\b[1-9]\d* (?:failed|passed)\b/.test(out)) return 'unclear';
+  if (/^[ \t]*(?:# fail [1-9]|not ok \d|FAILED\b|FAIL\b)|\b[1-9]\d* (?:failed|failing|failures?)\b|\bFAILED \((?:failures|errors)=/m.test(out)) return 'fail';
+  if (/^[ \t]*# fail 0\b|\b[1-9]\d* (?:passed|passing)\b|^ok\s+\S+|^OK\b|test result: ok/m.test(out)) return 'pass';
   // No verdict in the output. A failure may then belong to another command on the same line.
   return !failed ? 'pass' : all.length === 1 ? 'fail' : 'unclear';
 }
+
+// The test files that failed, by the names in the output: pytest, jest, vitest, node and rspec.
+const RED = /^[ \t]*(?:FAILED|ERROR)[ \t]+([^\s:]+\.py)\b|^[ \t]*(?:FAIL|❯)[ \t]+(?:\|[^|\n]*\|[ \t]*)?([^\s:>]+\.(?:test|spec)\.[cm]?[jt]sx?)\b(?![^\n]*\bpassed\b)|^[ \t]*test at ([^\s:]+\.[cm]?[jt]s):\d|^rspec (\S+?_spec\.rb)\b/gm;
+const tested = (cmd, output, failed) => {
+  const tests = testResult(cmd, output, failed), red = tests === 'fail' ? [...new Set([...String(output ?? '').matchAll(RED)].map((m) => m[1] ?? m[2] ?? m[3] ?? m[4]))].slice(0, 20) : [];
+  return red.length ? { tests, red } : { tests };
+};
 
 // The file changes a shell command made, where the log or the command itself shows them.
 function shellEdits(cmd, dir, diff) {
@@ -162,13 +173,13 @@ function claudeSteps(file, sub) {
         if (r.is_error) {
           const why = out.match(/the user said:\s*([\s\S]*)/i)?.[1]?.trim();
           if (why && !sub) push(e.timestamp, { kind: 'user', text: why });
-          if (/^(Bash|PowerShell)$/.test(call.name) && !/doesn't want to proceed/.test(out)) push(e.timestamp, { kind: 'run', cmd: i.command ?? '', dir: call.dir, failed: true, tests: testResult(i.command, out, true) });
+          if (/^(Bash|PowerShell)$/.test(call.name) && !/doesn't want to proceed/.test(out)) push(e.timestamp, { kind: 'run', cmd: i.command ?? '', dir: call.dir, failed: true, ...tested(i.command, out, true) });
         } else if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(call.name)) {
           const edit = claudeEdit(call.name, i, res);
           if (edit) push(e.timestamp, { kind: 'edit', ...edit });
         } else if (/^(Bash|PowerShell)$/.test(call.name)) {
           const cmd = i.command ?? '';
-          push(e.timestamp, { kind: 'run', cmd, dir: call.dir, failed: false, tests: testResult(cmd, res?.stdout ? `${res.stdout}\n${res.stderr ?? ''}` : out, res?.hiddenRunFailure === 'tests') });
+          push(e.timestamp, { kind: 'run', cmd, dir: call.dir, failed: false, ...tested(cmd, res?.stdout ? `${res.stdout}\n${res.stderr ?? ''}` : out, res?.hiddenRunFailure === 'tests') });
           for (const edit of shellEdits(cmd, call.dir, res?.bashEditDiff)) push(e.timestamp, { kind: 'edit', ...edit });
         } else if (call.name === 'AskUserQuestion' && !sub) {
           const qs = (i.questions ?? []).map((q) => q?.question).filter(Boolean).join('\n');
@@ -236,7 +247,7 @@ function readCodex(file) {
     return code !== undefined && Number(code) !== 0;
   };
   const ran = (e, cmd, dir, bad, output) => {
-    push(e, { kind: 'run', cmd, dir, failed: bad, tests: testResult(cmd, output, bad) });
+    push(e, { kind: 'run', cmd, dir, failed: bad, ...tested(cmd, output, bad) });
     if (!bad) for (const edit of shellEdits(cmd, dir)) push(e, { kind: 'edit', ...edit });
   };
   const said = new Set();
