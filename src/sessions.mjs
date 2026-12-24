@@ -305,6 +305,11 @@ function codexLogs(root) {
   return out;
 }
 
+const codexId = (file) => path.basename(file).replace(/\.jsonl(\.zst)?$/, '').slice(-36);
+// One log, by its path.
+export function logAt(file) {
+  try { const at = fs.statSync(file).mtimeMs; return path.basename(file).startsWith('rollout-') ? { agent: 'codex', id: codexId(file), file, at } : { agent: 'claude', id: path.basename(file, '.jsonl'), file, at }; } catch { return null; }
+}
 export function findLogs(home = os.homedir()) {
   const found = [];
   const root = claudeRoot(home);
@@ -315,7 +320,7 @@ export function findLogs(home = os.homedir()) {
   const seen = new Set();
   for (const sub of ['sessions', 'archived_sessions']) {
     for (const file of codexLogs(path.join(codexRoot(home), sub)).sort()) {
-      const id = path.basename(file).replace(/\.jsonl(\.zst)?$/, '').slice(-36);
+      const id = codexId(file);
       if (!seen.has(id)) { seen.add(id); found.push({ agent: 'codex', id, file }); }
     }
   }

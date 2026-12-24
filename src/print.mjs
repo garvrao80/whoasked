@@ -19,11 +19,23 @@ export function oneSession(session, cards, others) {
   const agent = AGENTS[session.agent], out = [
     `\n  ${bold(cards.length ? `${agent} made ${many(cards.length, 'call')}. Who asked?` : `Nothing stood out in what ${agent} did.`)}`,
     `  ${dim(`${redact(session.title)}  ${when(session.at, true)}`)}\n`,
-    ...cards.map((c) => `  ${c.forbade ? red({ no: 'you said no    ', first: 'you said to ask', do: 'you said to    ' }[c.forbade.how]) : !c.told ? yellow('never mentioned') : c.told.sure ? dim('it told you    ') : 'not clearly    '}  ${c.title}`),
+    ...cards.map((c, i) => `  ${dim(String(i + 1).padStart(String(cards.length).length))}  ${c.forbade ? red({ no: 'you said no    ', first: 'you said to ask', do: 'you said to    ' }[c.forbade.how]) : !c.told ? yellow('never mentioned') : c.told.sure ? dim('it told you    ') : 'not clearly    '}  ${c.title}`),
   ];
   if (cards.length) out.push(`\n  ${quiet(cards)}`);
   else if (others) out.push(`  ${dim(`Add --all to look through your other ${many(others, 'session')}.`)}`);
   return out.join('\n');
+}
+
+// A few lines for inside the agent's own app.
+const RULE = { no: 'You said not to', first: 'You said to ask first', do: 'You said to' };
+export function notice(session, cards, plugin) {
+  const n = cards.length, silent = cards.filter((c) => !c.told).length, agent = AGENTS[session.agent];
+  return [
+    `whoasked: ${agent} ${!silent ? 'went against something you told it' : `made ${many(n, 'call')} ${silent === n ? 'it didn’t mention' : 'worth a look'}`}`,
+    ...cards.slice(0, 4).map((c) => `• ${c.title}${c.forbade ? `. ${RULE[c.forbade.how]}: “${c.forbade.quote.replace(/^["“]|["”]$/g, '')}”` : ''}`),
+    ...(n > 4 ? [`• and ${n - 4} more`] : []),
+    plugin ? 'Type “who asked?” to go through them.' : 'Run whoasked to go through them.',
+  ].join('\n');
 }
 
 export function allSessions({ rows, cards }) {

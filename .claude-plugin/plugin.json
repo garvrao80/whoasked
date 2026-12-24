@@ -1,0 +1,10 @@
+{
+  "name": "whoasked",
+  "description": "Tells you when your agent made a call it never mentioned. Type \"who asked?\" to go through them.",
+  "author": { "name": "Garv Rao", "url": "https://github.com/garvrao80" },
+  "homepage": "https://github.com/garvrao80/whoasked",
+  "repository": "https://github.com/garvrao80/whoasked",
+  "license": "MIT",
+  "keywords": ["review", "decisions", "transparency", "rules"],
+  "network": { "hosts": [] }
+}

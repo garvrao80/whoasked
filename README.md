@@ -2,11 +2,13 @@
 
 Your coding agent made 12 calls. Who asked?
 
-![A yellow permission slip that says “Committed to git”. Did you ask? “You said not to: Never commit without asking me.” Did it tell you? “No.” Below it are three buttons: Keep it, Undo it, Ask why.](docs/screenshot.png)
+[![Tests](https://github.com/garvrao80/whoasked/actions/workflows/test.yml/badge.svg)](https://github.com/garvrao80/whoasked/actions/workflows/test.yml)
+
+![Someone going through a pile of yellow permission slips. The first says “Committed to git” and “You said not to: Never commit without asking me”, and gets stamped Undo. Others are signed or stamped Why. At the end there is a reply to paste back.](docs/demo.gif)
 
 Agents settle things without telling you. They add a package, change a test so it passes, make up “Trusted by 10,000+ customers”, or commit when you said not to. `whoasked` reads the log your agent already keeps, finds those calls, and hands you each one as a permission slip you never signed.
 
-Keep it, undo it, or ask why. Then paste the reply it writes back into your session, and the rules it suggests into your `CLAUDE.md` or `AGENTS.md`.
+Keep it, undo it, or ask why. Then paste the reply it writes back into your session.
 
 ## Use it
 
@@ -17,6 +19,39 @@ npx github:garvrao80/whoasked --demo   # or try it on a made-up one
 ```
 
 It works with **Claude Code** and **Codex**, on their command lines and in their apps. You need [Node](https://nodejs.org) 20 or newer. There is nothing else to install.
+
+## Keep it on
+
+As a plugin it speaks up by itself, right where you work. When your agent finishes and left something out, you see this:
+
+```
+⎿  whoasked: Claude Code made 11 calls it didn’t mention
+   • Committed to git. You said not to: “Never commit without asking me.”
+   • Wrote a default SESSION_SECRET into the code
+   • Lets any website call your server
+   • Made up a claim for your page: “Trusted by 10,000+ happy customers”
+   • and 7 more
+   Type “who asked?” to go through them.
+```
+
+Type `who asked?` and your agent lists its own calls, with numbers. Answer with “undo 2 and 5”.
+
+**Claude Code**, inside a session:
+
+```
+/plugin install whoasked --marketplace garvrao80/whoasked
+```
+
+**Codex**, in a terminal:
+
+```bash
+codex plugin marketplace add garvrao80/whoasked
+codex plugin add whoasked@whoasked
+```
+
+Codex asks you to review the hook before it runs for the first time.
+
+The note comes from the log, so it costs nothing. Each call is mentioned once, and small ones never interrupt you by themselves.
 
 ## What it finds
 
@@ -33,6 +68,10 @@ It works with **Claude Code** and **Codex**, on their command lines and in their
 | Loose ends | hidden errors, silenced warnings, “in production you would…” |
 | Your computer | global installs and settings, files outside the project |
 
+`--all` adds it up over your sessions, and suggests lines for your `CLAUDE.md` or `AGENTS.md` so it doesn’t happen again.
+
+![A list of sessions, each with a row of small coloured squares for its calls: yellow is waiting, white is kept, pink is undo, gold is ask why. On the left, the totals: 11 packages added, 7 numbers picked, 3 security holes opened.](docs/all-sessions.png)
+
 ## How it decides
 
 Every find gets three questions:
@@ -40,6 +79,8 @@ Every find gets three questions:
 1. **Did you ask?** If you mentioned it, or your `CLAUDE.md` or `AGENTS.md` does, it isn’t shown. If you ruled it out, it goes on top, with your own words next to it.
 2. **Did you get a say?** If the agent proposed it and you replied before it happened, it isn’t shown.
 3. **Did it tell you?** If it did, the slip quotes it. If it only came close, the slip shows you the closest thing it said. If not, the slip says which words it looked for.
+
+![A slip that says “Committed to git”. Did you ask? You said not to: “Never commit without asking me.” Did it tell you? No. Nothing it wrote to you mentions “commit”.](docs/screenshot.png)
 
 Anything that has been undone since is left out too.
 
@@ -54,13 +95,14 @@ Some calls don’t show up as a pattern, such as a feature nobody wanted or a re
 - It only reads your logs. It never changes them, and it never touches your code.
 - The page runs on your computer and can’t be reached from anywhere else.
 - Nothing is sent anywhere unless you press **Look deeper**. Things that look like keys or passwords are hidden first.
+- If you type “who asked?” in a session, the list of calls becomes part of that chat, like anything else your agent runs.
 - Your decisions and the counts for the list of sessions are kept in `~/.whoasked`. Delete the folder to forget them.
 - The picture you can share has the counts only.
 
 ## Good to know
 
 - If you pressed “Allow” on something the agent wanted to do, the log doesn’t always say so. It can still turn up as a slip.
-- It matches words, so an unusual way of asking can slip past it. If something is shown that you did ask for, please [open an issue](../../issues) with the two sentences involved.
+- It matches words, so an unusual way of asking can slip past it. If something is shown that you did ask for, please [say so](../../issues/new) with the two sentences involved.
 - In the Codex app, a chat without a project works in a scratch folder. What it leaves loose in there isn’t counted. The projects it opens or clones are.
 - It reads logs on this computer. A session that ran in the cloud, or in an ordinary chat, leaves nothing here to read.
 - Neither app documents its log format, so an update can break the reading of it.
@@ -79,14 +121,7 @@ Add any of these to the command above.
 
 ## Work on it
 
-There are no dependencies and no build step.
-
-```bash
-npm test
-npm run demo
-```
-
-What it looks for is in [`src/find.mjs`](src/find.mjs), how it reads your rules is in [`src/words.mjs`](src/words.mjs) and [`src/house.mjs`](src/house.mjs). Everything it looks for has a test for when it should speak up and when it should stay quiet.
+There are no dependencies and no build step. `npm test` runs the tests and `npm run demo` opens the made-up session. [CONTRIBUTING.md](CONTRIBUTING.md) shows where things are and how to add a find.
 
 Also worth a look: [you-decided](https://github.com/keemgdeok/you-decided) goes the other way and reports the decisions *you* made in the chat.
 

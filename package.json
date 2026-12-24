@@ -1,6 +1,6 @@
 {
   "name": "whoasked",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "See the decisions your coding agent made without asking you. Works with Claude Code and Codex.",
   "type": "module",
   "bin": {
@@ -11,7 +11,7 @@
     "src"
   ],
   "scripts": {
-    "test": "node --test test/words.test.mjs test/house.test.mjs test/find.test.mjs test/sessions.test.mjs test/deep.test.mjs test/app.test.mjs",
+    "test": "node --test test/words.test.mjs test/house.test.mjs test/find.test.mjs test/sessions.test.mjs test/deep.test.mjs test/app.test.mjs test/hook.test.mjs",
     "demo": "node bin/whoasked.mjs --demo"
   },
   "engines": {

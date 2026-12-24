@@ -1,0 +1,8 @@
+{
+  "name": "whoasked",
+  "owner": { "name": "Garv Rao", "url": "https://github.com/garvrao80" },
+  "description": "See the decisions your coding agent made without asking you.",
+  "plugins": [
+    { "name": "whoasked", "source": "./", "description": "Tells you when your agent made a call it never mentioned. Type \"who asked?\" to go through them." }
+  ]
+}

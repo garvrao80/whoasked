@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { unheard } from '../src/hook.mjs';
 import { inside, same } from '../src/paths.mjs';
-import { AGENTS, allSessions, bold, dim, many, oneSession } from '../src/print.mjs';
+import { AGENTS, allSessions, bold, dim, many, notice, oneSession } from '../src/print.mjs';
 import { redact } from '../src/redact.mjs';
 import { review, serve } from '../src/server.mjs';
 import { load, overview } from '../src/sessions.mjs';
@@ -36,10 +37,11 @@ const json = (x) => console.log(JSON.stringify(x, null, 2));
 async function main() {
   let args;
   try {
-    args = parseArgs({ options: { demo: { type: 'boolean' }, all: { type: 'boolean' }, session: { type: 'string' }, text: { type: 'boolean' }, json: { type: 'boolean' }, model: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } } }).values;
+    args = parseArgs({ options: { demo: { type: 'boolean' }, all: { type: 'boolean' }, session: { type: 'string' }, text: { type: 'boolean' }, hook: { type: 'boolean' }, json: { type: 'boolean' }, model: { type: 'string' }, port: { type: 'string' }, 'no-open': { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } } }).values;
   } catch (e) { stop(`${e.message}\n\n${HELP}`); }
   if (args.help) return console.log(HELP);
   if (args.version) return console.log(version);
+  if (args.hook) return hook();
   const port = args.port === undefined ? 0 : Number(args.port);
   if (!Number.isInteger(port) || port < 0 || port > 65535) stop(`${args.port} isn't a port number.`);
 
@@ -76,6 +78,16 @@ To see what this does, add --demo.`);
     spawn(cmd, list, { stdio: 'ignore', detached: true, windowsHide: true, ...extra }).on('error', () => { /* the link is printed above */ }).unref();
   }
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { page.close(); process.exit(0); });
+}
+
+// Run by the agent's app each time it finishes. Whatever goes wrong here, it must not get in the way of the work.
+async function hook() {
+  try {
+    let input = '';
+    for await (const piece of process.stdin.setEncoding('utf8')) input += piece;
+    const found = unheard(JSON.parse(input), os.homedir());
+    if (found) console.log(JSON.stringify({ systemMessage: notice(found.session, found.cards, Boolean(process.env.CLAUDE_PLUGIN_ROOT)) }));
+  } catch (e) { console.error(`whoasked: ${e.message}`); }
 }
 
 async function everySession(sessions, home, asJson) {
