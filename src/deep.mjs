@@ -157,8 +157,9 @@ export function ask(agent, text, { model, timeout = 10 * 60_000 } = {}) {
   let stdout = '', stderr = '', why = null;
   const done = new Promise((resolve, reject) => {
     const timer = setTimeout(() => { why = `${NAMES[agent]} took longer than ${Math.round(timeout / 60000)} minutes, so I stopped it.`; stop(child); }, timeout);
-    child.stdout.on('data', (d) => { stdout += d; });
-    child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
+    // A piece can end halfway through a character, so let the stream put them back together.
+    child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
+    child.stderr.setEncoding('utf8').on('data', (d) => { stderr = (stderr + d).slice(-4000); });
     child.stdin.on('error', () => { /* it quit before reading; the exit says why */ });
     child.on('error', (e) => { clearTimeout(timer); reject(new Error(`${NAMES[agent]} couldn’t start: ${e.message}`)); });
     child.on('close', (code) => {

@@ -66,13 +66,20 @@ const tricky = 'One line\n"quotes" & %PATH% ^ | > < $HOME `x` é “y”\n'.repe
 test('Claude Code gets the whole prompt and exactly the options we mean', async (t) => {
   standIn(t, 'claude', "console.log(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ args, got }) }))");
   const r = JSON.parse(await ask('claude', tricky).done);
-  assert.equal(r.got, tricky);
+  assert.ok(r.got === tricky, 'the prompt arrived changed');
   assert.deepEqual(r.args, ['-p', '--output-format', 'json', '--no-session-persistence', '--safe-mode', '--strict-mcp-config', '--tools', '', '--model', 'sonnet']);
 });
 test('Codex gets the whole prompt and writes its answer where we look', async (t) => {
   standIn(t, 'codex', "fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JSON.stringify({ args, got }))");
   const r = JSON.parse(await ask('codex', tricky, { model: 'gpt-5.5' }).done);
-  assert.equal(r.got, tricky); assert.deepEqual(r.args.slice(-3), ['--model', 'gpt-5.5', '-']); assert.equal(r.args[r.args.indexOf('--sandbox') + 1], 'read-only');
+  assert.ok(r.got === tricky, 'the prompt arrived changed'); assert.deepEqual(r.args.slice(-3), ['--model', 'gpt-5.5', '-']); assert.equal(r.args[r.args.indexOf('--sandbox') + 1], 'read-only');
+});
+test('an answer that arrives in tiny pieces keeps its quotes, dashes and accents', async (t) => {
+  const drip = (stream, text) => `const b = Buffer.from(${JSON.stringify(text)}); let i = 0; const next = () => { if (i < b.length) process.${stream}.write(b.subarray(i, ++i), () => setTimeout(next, 4)); }; next();`;
+  standIn(t, 'claude', drip('stdout', JSON.stringify({ result: '“café” — 😀' })));
+  assert.equal(await ask('claude', 'x').done, '“café” — 😀');
+  standIn(t, 'codex', drip('stderr', 'Error: “naïve”'));
+  await assert.rejects(ask('codex', 'x').done, /Codex said: Error: “naïve”/);
 });
 test('when it fails, you get its own words', async (t) => {
   standIn(t, 'claude', "console.log(JSON.stringify({ is_error: true, result: 'You have hit your limit' })); process.exitCode = 1;");
