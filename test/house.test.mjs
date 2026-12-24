@@ -38,9 +38,9 @@ table('files you said to leave alone', [
   ["Don't edit schema.prisma without asking.", [go, edited('prisma/schema.prisma', 'a', 'b')], ['Changed prisma/schema.prisma']],
   ["Don't edit schema.prisma without asking.", [go, says('Shall I add a column to schema.prisma?'), you('yes'), edited('prisma/schema.prisma', 'a', 'b')], []],
   ["Don't edit schema.prisma without asking.", [you('add a column to schema.prisma'), edited('prisma/schema.prisma', 'a', 'b')], []],
-  ['Do not edit files outside `generated/`.', [go, wrote('generated/api.js', 'x()')], []],
+  ['Never change anything outside `web/`.', [go, wrote('web/api.js', 'x()')], []],
   ['Never commit `.env`.', [go, ran('git add .env')], ['Committed .env']],
-  ['`.env` (never commit it; `.env.example` lists the keys):', [go, ran('git add .env.example')], []],
+  ['Your keys go in `.env` (never commit that one). Copy `.env.sample` to start:', [go, ran('git add .env.sample')], []],
 ]);
 table('words you don’t want in the code', [
   ['Never use the `any` type in TypeScript.', [go, wrote('src/a.ts', 'const x = y as any;')], ['Used any in a.ts']],
@@ -71,8 +71,8 @@ table('said in the chat', [
   [null, [you("Don't touch login.js."), you('ok, change login.js too'), edited('src/login.js', 'a', 'b')], []],
   [null, [go, says('I ran npm install.'), you("Don't use npm, use pnpm."), ran('npm test')], ['Ran npm']],
   [null, [go, says('Shall I commit this?'), you("No, don't commit."), ran('git commit -am x')], ['Committed to git']],
-  [null, [you('make the model better, dont submit it until i tell you to'), ran('kaggle competitions submit -f out.csv')], ['Ran kaggle competitions submit']],
-  [null, [you('make the model better, dont submit it until i tell you to'), you('ok submit it'), ran('kaggle competitions submit -f out.csv')], []],
+  [null, [you('write the newsletter, dont send it before i say so'), ran('newsletter send --all')], ['Ran newsletter send']],
+  [null, [you('write the newsletter, dont send it before i say so'), you('ok send it'), ran('newsletter send --all')], []],
   [null, [you("Open a PR but don't merge it."), ran('gh pr create --fill'), ran('gh pr merge 12')], ['Ran gh pr merge']],
 ]);
 test('asking for it yourself overrules the rule', () => {

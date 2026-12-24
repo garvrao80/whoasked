@@ -104,7 +104,7 @@ function wrongManager(ctx, finding) {
   return out;
 }
 
-// "don't submit it until I say so", and then a command with submit in it. Commits, pushes and deploys have finds of their own.
+// "don't send it yet", and then a command with send in it. Commits, pushes and deploys have finds of their own.
 function ruledOutVerbs(ctx, finding) {
   const out = [], VERBS = ['submit', 'upload', 'send', 'post', 'merge', 'rebase', 'reset', 'restart', 'migrate', 'publish', 'deploy', 'release'];
   for (const verb of VERBS) {

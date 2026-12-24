@@ -267,7 +267,7 @@ function deletions(ctx) {
     const words = all.length ? new RegExp(`\\b(?=[^.\\n]*\\b${gone})${all.map((w) => `(?=[^.\\n]*\\b${escape(w)}s?\\b)`).join('')}[^.\\n]+`, 'i') : /$^/;
     return ctx.told([base(f)], [base(f), words], n);
   };
-  // A copy it made itself, even where a script hid the details: Copy-Item $probe (Join-Path $repo 'tests/probe.rs').
+  // A copy it made itself, even where a script hid the details: Copy-Item $draft (Join-Path $root 'tests/smoke.py').
   const own = (file, n) => ctx.born.some((b) => b.n < n && base(b.file) === base(file)) || ctx.runs.some((r) => r.n < n && r.cmd.includes(base(file)) && /\b(?:cp|mv|copy(?:-item)?|move(?:-item)?|new-item|set-content|out-file|install)\b|write_?(?:text|file|all)|copyfile/i.test(r.cmd));
   const offer = (n, files, shown) => {
     files = files.filter((f) => !own(f.file, n) && !ctx.asked([base(f.file)]) && !covered(f.file) && !ctx.hadASay([base(f.file)], n));
@@ -742,7 +742,7 @@ function admitted(ctx) {
     seen.add(quote);
     out.push({ kind: 'extra', n: s.n, terms: [], search: [], given: { told: { step: s.n, quote, sure: true } }, title, evidence: [{ file: null, lines: [{ sign: '“', text: quote }] }], weight: 4, ...more });
   };
-  // "I also added a test for that" is part of doing the job.
+  // "I also created a test for empty carts" is part of doing the job.
   const CHORE = /\b(?:tests?|tested|testing|specs?|assert\w*|checks?|verif\w*|confirm\w*|coverage|benchmark\w*|measure\w*|receipt|changelog|read ?me|docs?|document\w*|comments?|description|notes?|branch\w*|commits?|PR|pull request|lint\w*|typos?|recycle bin|backups?|fixtures?|snapshots?|temporar\w*|disposable|separately|scenario|screenshots?)\b/i;
   for (const s of ctx.says) {
     // Offers and plans are not decisions yet, and words before any work are usually a plan.
@@ -761,7 +761,7 @@ function admitted(ctx) {
         if (/\?\s*$|^\W*(?:you can|you could|if you)\b|\b(?:want me|should I|would you|shall I|let me know|could also|I can also|if you(?:['’]d)? (?:want|like|prefer|need))\b/i.test(part)) continue;
         const brief = `“${clip(part.replace(/\*\*|`/g, ''), 52)}”`;
         const extra = /\bI(?:['’]ve| have)? also (?:added|created|changed|removed|renamed|moved|replaced|bumped|installed|switched|dropped|disabled|set|made|rewrote|deleted)\b|\b(?:while I was (?:there|at it|in there)|took the liberty|as a bonus|for good measure)\b/i.test(part);
-        // "The test failed because I assumed" is a mistake it already found, not a call it made for you.
+        // "It crashed because I assumed" is a mistake it already found, not a call it made for you.
         const pick = /(?<!\b(?:because|since|when|that|what|which|where) )\bI(?:['’]ve| have|['’]m| am)? (?:(?:chose|chosen|picked|opted|went with|going with|decided (?:to|on|against|not to)|assumed|defaulted to|left out|did(?:n['’]t| not) (?:add|include|implement|handle)|skipped)\b|treated\b[^.\n]{1,60}?\bas\b|(?:used|set|made|kept|built|wrote|put|stored|named)\b(?:[^.\n]|\.\d){2,90}?\b(?:instead of|rather than)\b)/i.exec(part)?.[0];
         if (extra && CHORE.test(part)) continue;
         if (extra) add(s, part, `Did something extra: ${brief}`, { why: 'It mentioned this, but you hadn’t asked for it.', undo: `Undo this: “${clip(part.replace(/\*\*|`/g, ''), 160)}”` });

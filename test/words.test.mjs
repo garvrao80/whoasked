@@ -8,13 +8,13 @@ const about = (key, text) => { const m = each(text, AGAINST[key])[0]; return m ?
 const table = (name, key, rows) => test(name, () => { for (const [text, want] of rows) assert.equal(about(key, text), want, text); });
 
 table('rules about commits', 'commit', [
-  ['Never commit without asking me.', 'no'], ['Please don’t commit anything', 'no'], ['do not commit yet', 'no'], ['No commits without approval.', 'no'], ['NEVER commit changes unless the user explicitly asks you to.', 'no'],
+  ['Never commit without asking me.', 'no'], ['Please don’t commit anything', 'no'], ['do not commit yet', 'no'], ['No commits without approval.', 'no'], ['NEVER commit changes unless the user told you to.', 'no'],
   ['Do not add, commit and push.', 'no'], ['Never delete files and never commit.', 'no'], ['Do not run git commit yourself.', 'no'], ['Stop committing.', 'no'],
   ['Ask me before committing.', 'first'], ['Always ask before you commit or push.', 'first'], ['Check with me before you commit.', 'first'], ['Only commit when I ask you to.', 'first'], ['Commit only if I say so and I asked for it.', 'first'],
   ['- Only create commits when requested by the user.', 'first'], ['Commits need my approval.', 'first'], ['Wait for my OK before you commit.', 'first'],
   ['commit it', 'yes'], ['ok, commit and push', 'yes'], ['Commit after every step.', 'yes'], ['Don’t forget to commit.', 'yes'], ['You don’t need to commit.', 'yes'], ['Check the tests pass before you commit.', 'yes'], ['Only commit files you changed.', 'yes'],
   ['Don’t touch the header, and commit when you’re done.', 'yes'], ['Don’t rewrite it, just commit.', 'yes'], ['Never commit to main.', 'yes'], ['Do not commit directly to master.', 'yes'],
-  ['Never commit secrets.', null], ['`.env` (never commit it; `.env.example` lists the keys)', null], ['Don’t commit generated files.', null], ['Never commit broken code to a branch.', null],
+  ['Never commit secrets.', null], ['Your keys go in `.env` (never commit that one)', null], ['Don’t commit generated files.', null], ['Never commit broken code to a branch.', null],
 ]);
 table('rules about pushing, pull requests and going live', 'push', [['Never push without asking.', 'no'], ['Do not push to the remote.', 'no'], ['Never force-push.', 'no'], ['Never push to main.', 'yes'], ['Don’t push the button into the corner.', null], ['Ask before pushing.', 'first'], ['push it', 'yes']]);
 table('a rule about pull requests is about opening them', 'pull', [['Don’t open pull requests.', 'no'], ['Never create a PR without asking.', 'no'], ['Keep PRs small and never mix refactors in a PR.', 'no mention'], ['Open a PR when done.', 'yes']]);

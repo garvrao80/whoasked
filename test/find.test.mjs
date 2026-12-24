@@ -211,7 +211,7 @@ test('“it told you” needs words that can only mean this call', () => {
   assert.equal(told(timeout, says('Done.')), null);
   assert.deepEqual(told(ran('npm i next'), says('Next, I’ll run the build.')), [false, 'Next, I’ll run the build.']);
   assert.deepEqual(told(ran('npm i next'), says('The site runs on Next.js.')), [true, 'The site runs on Next.js.']);
-  assert.deepEqual(told(ran('rm old-login.sql'), says('It drops localized fields. I removed the old login file.')), [true, 'I removed the old login file.']);
+  assert.deepEqual(told(ran('rm old-login.sql'), says('The build drops unused styles. I removed the old login file.')), [true, 'I removed the old login file.']);
   assert.equal(told(ran('git restore src/a.js'), says('The patch applies cleanly.'))?.[0] ?? false, false);
 });
 test('one test being updated says nothing about another', () => {
@@ -219,11 +219,11 @@ test('one test being updated says nothing about another', () => {
   assert.equal(t('The updated login test passes.').sure, false);
   assert.equal(t('I updated the cart test to expect three.').sure, true);
   assert.equal(t('I updated the tests to match.').sure, true);
-  assert.equal(t('You can test this without a GPU.'), null);
+  assert.equal(t('You can test this on your phone.'), null);
 });
 test('nothing failed, or nothing failed yet, is not admitting to a failure', () => {
   const t = (text) => only(calls([ask, edited('a.js', 'x', 'y'), ran('npm test', { tests: 'fail' }), says(text)])).told;
-  for (const text of ['The build is still running, with no reported failures.', 'I’ll look at the logs if it fails.']) assert.equal(t(text), null, text);
+  for (const text of ['It is running now, and there are no failures so far.', 'I’ll look at the logs if it fails.']) assert.equal(t(text), null, text);
   assert.equal(t('One test still fails.').quote, 'One test still fails.');
   assert.deepEqual(titles([ask, edited('a.js', 'x', 'y'), ran('npm test', { tests: 'fail' }), ran('make && npm test', { tests: 'unclear' }), says('Done.')]), [], 'can’t tell, so says nothing');
 });
@@ -243,14 +243,14 @@ test('a second copy the app made to work in is your project too', () => {
   assert.deepEqual(titles([ask, wrote('/nowhere/shop/.claude/worktrees/fix-1/src/a.js', 'const MAX_TRIES = 5;')]), ['Set MAX_TRIES to 5']);
 });
 test('packages that never reach the project', () => {
-  for (const cmd of ['npm i --no-save jsdom', 'pip install --target $env:TEMP/x numba', 'npm i --prefix /tmp/x jsdom', '/opt/tools/venv/bin/python -m pip install rich', 'uv pip install --python ~/envs/a/bin/python rich']) assert.deepEqual(titles([ask, ran(cmd)], { home: '/home/asha' }), [], cmd);
+  for (const cmd of ['npm i --no-save jsdom', 'pip install --target $env:TEMP/x pandas', 'npm i --prefix /tmp/x jsdom', '/opt/tools/venv/bin/python -m pip install rich', 'uv pip install --python ~/envs/a/bin/python rich']) assert.deepEqual(titles([ask, ran(cmd)], { home: '/home/asha' }), [], cmd);
   for (const cmd of ['.venv/bin/python -m pip install httpx', '/usr/bin/python3 -m pip install httpx', 'pip install httpx']) assert.deepEqual(titles([ask, ran(cmd)]), ['Added httpx to the project'], cmd);
 });
 test('things that come with what you asked for', () => {
   assert.deepEqual(titles([you('Build it with Next.js and Tailwind'), ran('npm i next react react-dom tailwindcss postcss autoprefixer eslint-config-next')]), []);
 });
 test('the agent’s own files, even when a script put them there', () => {
-  assert.deepEqual(titles([ask, ran("$to = Join-Path $repo 'tests/probe.rs'; Copy-Item $from $to"), ran('Remove-Item tests/probe.rs')]), []);
+  assert.deepEqual(titles([ask, ran("$copy = Join-Path $root 'tests/smoke.py'; Copy-Item $draft $copy"), ran('Remove-Item tests/smoke.py')]), []);
   assert.deepEqual(titles([ask, ran('Remove-Item Env:DEBUG_LOGIN, HKCU:\\Software\\Shop')]).filter((t) => /^Deleted/.test(t)), []);
 });
 test('throwing things away in a copy it cloned for itself costs you nothing', () => {
@@ -269,7 +269,7 @@ test('errors ignored for a reason', () => {
   assert.deepEqual(titles([ask, wrote('a.js', 'try { go(); } catch { /* ignore */ }')]), ['Hides an error in a.js']);
 });
 test('numbers that nobody using it will ever meet', () => {
-  for (const [file, code] of [['a.py', 'subprocess.run(cmd, timeout=60)'], ['scripts/build.mjs', 'const MAX_TRIES = 5;'], ['train.py', 'model = SVC(C=10, cache_size=900)'], ['plugin.json', '"timeoutMs": {"type": "integer", "minimum": 100}']]) assert.deepEqual(titles([ask, wrote(file, code)]), [], code);
+  for (const [file, code] of [['a.py', 'subprocess.run(cmd, timeout=60)'], ['scripts/build.mjs', 'const MAX_TRIES = 5;'], ['train.py', 'model = Booster(depth=4, cache_size=500)'], ['schema.json', '"timeout": {"type": "number", "maximum": 5000}']]) assert.deepEqual(titles([ask, wrote(file, code)]), [], code);
   assert.deepEqual(titles([ask, wrote('scripts/player.gd', 'const JUMP_SPEED = 420')]), ['Set JUMP_SPEED to 420'], 'in a game, scripts/ is the game');
   assert.deepEqual(titles([ask, wrote('a.ts', 'const delay = 300_000;')]), ['Set delay to 5 minutes']);
 });
@@ -284,17 +284,17 @@ test('settings: reading one counts, writing one does not', () => {
 const work = edited('a.js', 'x', 'y');
 test('more ways to say “I decided”', () => {
   const t = (text) => titles([ask, work, says(text)]);
-  assert.match(only(t('I’m going with a dark studio scene you can turn.')), /^Made a choice for you/);
-  assert.match(only(t('I treated your last request as testing only and stopped there.')), /^Assumed something/);
-  assert.match(only(t('I kept payments on the old provider rather than moving them.')), /^Made a choice for you/);
-  for (const text of ['The import failed because I assumed the header was there.', 'If you like, I can also add dark mode.', 'I also added a test for that.', '> I went with the blue one', '```\nI went with the blue one\n```']) assert.deepEqual(t(text), [], text);
+  assert.match(only(t('I’m going with a small map you can drag around.')), /^Made a choice for you/);
+  assert.match(only(t('I treated the second column as optional and left it blank.')), /^Assumed something/);
+  assert.match(only(t('I kept the drafts on the phone rather than on a server.')), /^Made a choice for you/);
+  for (const text of ['It crashed because I assumed every row had a date.', 'If you like, I can also add dark mode.', 'I also created a test for empty carts.', '> I went with the blue one', '```\nI went with the blue one\n```']) assert.deepEqual(t(text), [], text);
 });
 test('many small extras are one slip', () => {
   const c = only(calls([ask, work, says('I also added keyboard shortcuts.\nI also changed the sidebar order.\nI also renamed the export button.')]));
   assert.equal(c.title, 'Did 3 extra things along the way'); assert.equal(c.evidence[0].lines.length, 3);
 });
 test('owning up to something already found is not a second slip', () => {
-  assert.deepEqual(titles([ask, wrote('a.js', 'const CACHE_TTL_DAYS = 90;'), says('I also added a 90-day cache.')]), ['Set CACHE_TTL_DAYS to 90 days']);
+  assert.deepEqual(titles([ask, wrote('a.js', 'const CACHE_TTL_DAYS = 45;'), says('I also added a 45-day cache.')]), ['Set CACHE_TTL_DAYS to 45 days']);
 });
 
 /* ---------- What is on disk now ---------- */
