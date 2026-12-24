@@ -1,0 +1,29 @@
+{
+  "name": "whoasked",
+  "version": "0.1.0",
+  "description": "See the decisions your coding agent made without asking you. Works with Claude Code and Codex.",
+  "type": "module",
+  "bin": {
+    "whoasked": "bin/whoasked.mjs"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test test/find.test.mjs test/sessions.test.mjs test/deep.test.mjs test/app.test.mjs",
+    "demo": "node bin/whoasked.mjs --demo"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "ai-agents",
+    "coding-agent",
+    "code-review",
+    "cli"
+  ],
+  "license": "MIT"
+}

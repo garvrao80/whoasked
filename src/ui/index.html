@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>whoasked</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <span class="mark">whoasked</span>
+    <label class="picker" hidden><span>Session</span><select id="session"></select></label>
+  </header>
+  <p id="alert" class="alert" role="alert" hidden></p>
+  <main id="main" aria-busy="true">
+    <div class="head">
+      <h1 id="headline">Reading your session</h1>
+      <p id="summary"></p>
+    </div>
+    <section id="desk" class="desk" aria-label="Current slip"></section>
+    <div class="rest">
+      <nav id="pile" aria-label="Slips"></nav>
+      <section id="deeper" class="deeper" aria-live="polite"></section>
+      <p id="unread" class="unread" hidden></p>
+    </div>
+  </main>
+  <p id="status" class="sr" role="status"></p>
+
+  <dialog id="other" aria-labelledby="other-title">
+    <h2 id="other-title">Use any AI</h2>
+    <ol>
+      <li>
+        <p>Copy the prompt and paste it into an AI chat. It holds this whole session. Things that look like passwords or keys are hidden, but give it a look before you send it.</p>
+        <button type="button" id="copy-prompt" class="button">Copy prompt</button>
+      </li>
+      <li>
+        <label for="answer">Paste its whole reply here</label>
+        <textarea id="answer" rows="7" spellcheck="false" aria-describedby="answer-error"></textarea>
+        <p id="answer-error" class="field-error" role="alert"></p>
+      </li>
+    </ol>
+    <div class="row">
+      <button type="button" id="read-answer" class="button strong">Read the reply</button>
+      <button type="button" id="close-other" class="button">Close</button>
+    </div>
+  </dialog>
+  <noscript>This page needs JavaScript. You can also run <code>whoasked --text</code>.</noscript>
+</body>
+</html>
