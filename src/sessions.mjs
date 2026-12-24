@@ -4,16 +4,16 @@
 //   user  { text }                                    something you typed, or an answer you picked
 //   say   { text }                                    something the agent wrote to you
 //   edit  { file, added[], removed[], create, gone, was }  a file change that went through; was is its old length in lines
-//   run   { cmd, dir, failed, tests }                 a shell command; tests is 'pass' or 'fail' when it ran them
+//   run   { cmd, dir, failed, tests }                 a shell command; tests is 'pass', 'fail' or 'unclear' when it ran them
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { fromFileUrl, resolve } from './paths.mjs';
-import { heredocs, isTestRun, split, writesByHand } from './shell.mjs';
+import { fromFileUrl, isLockfile, resolve } from './paths.mjs';
+import { heredocs, isTestRun, name, split, writesByHand } from './shell.mjs';
 
 const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
-const titled = (s) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > 80 ? `${t.slice(0, 80).replace(/\s+\S*$/, '')}…` : t; };
+const titled = (s) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > 80 ? `${t.slice(0, 80).replace(/\s+\S*$/, '').replace(/[\s.,;:!?]+$/, '')}…` : t; };
 const lines = (s) => String(s ?? '').replace(/\r\n/g, '\n').split('\n');
 const list = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
 const textOf = (c) => typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => b?.text ?? '').filter(Boolean).join('\n') : '';
@@ -62,20 +62,21 @@ function fromPatch(patchLines) {
   return diffLines(removed, added);
 }
 
-const LOCKFILE = /(^|[\\/])(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|poetry\.lock|uv\.lock|Cargo\.lock|composer\.lock|Gemfile\.lock|go\.sum)$|[\\/]node_modules[\\/]/;
 
-// What a test run came to. Test output is read because a pipe such as "| tail" hides the exit code.
+// What a test run came to: 'pass', 'fail' or 'unclear'. The output is read first, because a pipe such as "| tail" hides the exit code.
 function testResult(cmd, output, failed) {
-  if (!split(cmd).some(isTestRun)) return undefined;
+  const all = split(cmd).filter((w) => !/^(?:cd|set-location|pushd|popd|export|set)$/.test(name(w)));
+  if (!all.some(isTestRun)) return undefined;
   const out = String(output ?? '');
   if (/^\s*(?:# fail [1-9]|not ok \d|FAILED\b|FAIL\b)|\b[1-9]\d* (?:failed|failing|failures?)\b|\bFAILED \((?:failures|errors)=/m.test(out)) return 'fail';
   if (/^\s*# fail 0\b|\b[1-9]\d* (?:passed|passing)\b|^ok\s+\S+|^OK\b|test result: ok/m.test(out)) return 'pass';
-  return failed ? 'fail' : undefined;
+  // No verdict in the output. A failure may then belong to another command on the same line.
+  return !failed ? 'pass' : all.length === 1 ? 'fail' : 'unclear';
 }
 
 // The file changes a shell command made, where the log or the command itself shows them.
 function shellEdits(cmd, dir, diff) {
-  const known = (diff?.files ?? []).filter((f) => f?.filePath && !LOCKFILE.test(f.filePath));
+  const known = (diff?.files ?? []).filter((f) => f?.filePath && !isLockfile(f.filePath) && !/[\\/]node_modules[\\/]/.test(f.filePath));
   if (known.length) {
     if (!writesByHand(cmd)) return [];
     return known.map((f) => ({ file: f.filePath, ...fromPatch((f.hunks ?? []).flatMap((h) => h.lines ?? [])), create: (f.hunks ?? [])[0]?.oldLines === 0 && (f.hunks ?? [])[0]?.oldStart === 0 })).filter((e) => e.added.length || e.removed.length);
@@ -87,13 +88,13 @@ function shellEdits(cmd, dir, diff) {
 
 const claudeRoot = (home) => path.join(process.env.CLAUDE_CONFIG_DIR && home === os.homedir() ? process.env.CLAUDE_CONFIG_DIR : path.join(home, '.claude'), 'projects');
 
-function claudeEdit(name, i, result) {
+function claudeEdit(tool, i, result) {
   const file = i.file_path ?? i.notebook_path;
   if (!file) return null;
   const patch = result?.structuredPatch;
   const was = typeof result?.originalFile === 'string' ? lines(result.originalFile).length : undefined;
   if (Array.isArray(patch) && patch.length) return { file, ...fromPatch(patch.flatMap((h) => h.lines ?? [])), create: false, was };
-  if (name === 'Write') {
+  if (tool === 'Write') {
     const before = result?.originalFile;
     return typeof before === 'string'
       ? { file, ...diffLines(lines(before), lines(i.content)), create: false, was }

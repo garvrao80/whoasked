@@ -75,7 +75,7 @@ To see what this does, run: whoasked --demo`);
   const n = cards.length, quiet = cards.filter((c) => !c.told).length, against = cards.filter((c) => c.forbade).length;
   console.log(`\n  ${bold(n ? `${AGENTS[session.agent]} made ${n} ${n === 1 ? 'call' : 'calls'}. Who asked?` : `Nothing stood out in what ${AGENTS[session.agent]} did.`)}`);
   console.log(`  ${dim(`${redact(session.title)}  ${when(first.at)}`)}\n`);
-  for (const c of cards) console.log(`  ${c.forbade ? red('you said no    ') : c.told ? dim('it told you    ') : yellow('never mentioned')}  ${c.title}`);
+  for (const c of cards) console.log(`  ${c.forbade ? red('you said no    ') : !c.told ? yellow('never mentioned') : c.told.sure ? dim('it told you    ') : 'not clearly    '}  ${c.title}`);
   if (n) console.log(`\n  ${quiet === n ? 'It never mentioned any of them.' : quiet ? `It never mentioned ${quiet} of them.` : 'It mentioned all of them, but only afterwards.'}${against ? ` ${against === 1 ? 'One goes' : `${against} go`} against something you told it.` : ''}`);
   if (args.text) return;
 

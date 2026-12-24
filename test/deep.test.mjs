@@ -22,7 +22,7 @@ test('right words, wrong step: it finds the step, unless the words are too few t
 });
 test('“it told you” needs its own quote, and without one it is never called a secret', () => {
   assert.equal(one({ evidence: { step: 1, quote: 'const sessions = new Map();' }, told: { step: 3, quote: 'kept in memory' } }).cards[0].told.quote, 'kept in memory');
-  assert.deepEqual(one({ evidence: { step: 1, quote: 'const sessions = new Map();' }, told: { step: 3, quote: 'I told you everything' } }).cards[0].told, { step: null, quote: null });
+  assert.deepEqual(one({ evidence: { step: 1, quote: 'const sessions = new Map();' }, told: { step: 3, quote: 'I told you everything' } }).cards[0].told, { step: null, quote: null, sure: false });
 });
 test('replies arrive in all shapes', () => {
   const body = '{"decisions":[{"title":"x"}]}';

@@ -11,8 +11,8 @@ Keep it, undo it, or ask why. Then paste the reply it writes back into your sess
 ## Use it
 
 ```bash
-npx whoasked          # your latest session in this folder
-npx whoasked --demo   # or try it on a made-up one
+npx github:garvrao80/whoasked          # your latest session in this folder
+npx github:garvrao80/whoasked --demo   # or try it on a made-up one
 ```
 
 It works with **Claude Code** and **Codex**, on their command lines and in their apps. You need [Node](https://nodejs.org) 20 or newer. There is nothing else to install.
@@ -37,7 +37,7 @@ Every find gets three questions:
 
 1. **Did you ask?** If you mentioned it, or your `CLAUDE.md` or `AGENTS.md` does, it isn’t shown.
 2. **Did you get a say?** If the agent proposed it and you replied before it happened, it isn’t shown.
-3. **Did it tell you?** If it did, the slip quotes it. If not, the slip says which words it looked for.
+3. **Did it tell you?** If it did, the slip quotes it. If it only came close, the slip shows you the closest thing it said. If not, the slip says which words it looked for.
 
 Anything that has been undone since is left out too.
 
@@ -59,17 +59,20 @@ Some calls don’t show up as a pattern, such as a feature nobody wanted or a re
 
 - If you pressed “Allow” on something the agent wanted to do, the log doesn’t always say so. It can still turn up as a slip.
 - It matches words, so an unusual way of asking can slip past it. If something is shown that you did ask for, please [open an issue](../../issues) with the two sentences involved.
+- In the Codex app, a chat without a project works in a scratch folder. What it leaves loose in there isn’t counted. The projects it opens or clones are.
 - It reads logs on this computer. A session that ran in the cloud, or in an ordinary chat, leaves nothing here to read.
 - Neither app documents its log format, so an update can break the reading of it.
 
 ## Options
 
+Add any of these to the command above.
+
 ```
-whoasked --list          list your recent sessions
-whoasked --session ID    open one of them
-whoasked --text          print the calls without opening the page
-whoasked --json          the same, as JSON
-whoasked --model NAME    model for the deeper look
+--list          list your recent sessions
+--session ID    open one of them
+--text          print the calls without opening the page
+--json          the same, as JSON
+--model NAME    model for the deeper look
 ```
 
 ## Work on it

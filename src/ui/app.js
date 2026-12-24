@@ -120,11 +120,11 @@ function drawHead() {
 function drawPile() {
   const item = (c) => h('li', {}, h('button', { type: 'button', 'data-verdict': verdict(c), 'aria-current': c.id === current ? 'true' : null, onclick: () => { show(c.id); announce(); } },
     h('span', { class: 'chip' }), h('span', {}, c.title, c.forbade && h('small', {}, 'You said not to')), verdict(c) && h('span', { class: 'said' }, SAID[verdict(c)])));
-  const quiet = state.cards.filter((c) => !c.told), told = state.cards.filter((c) => c.told);
+  const quiet = state.cards.filter((c) => !c.told), vague = state.cards.filter((c) => c.told && !c.told.sure), told = state.cards.filter((c) => c.told?.sure);
   const group = (name, list) => (list.length ? [h('h2', {}, name), h('ol', {}, list.map(item))] : []);
   const marked = state.cards.filter((c) => ['undo', 'why'].includes(verdict(c))).length;
   $('pile').replaceChildren(...(state.cards.length ? [
-    ...group('Never mentioned', quiet), ...group('Mentioned, but not agreed', told),
+    ...group('Never mentioned', quiet), ...group('Not clearly mentioned', vague), ...group('Mentioned, but not agreed', told),
     h('div', { class: 'reply' }, h('button', { type: 'button', 'aria-current': current === REPLY ? 'true' : null, onclick: () => { show(REPLY); announce(); } }, h('span', {}), h('span', {}, `Your reply to ${state.agent}`), marked ? h('span', { class: 'said' }, `${marked} in it`) : null)),
   ] : []));
 }
@@ -151,6 +151,7 @@ function didYouAsk(c) {
   return c.you ? `No. You wrote ${quoted(c.you)}` : 'No.';
 }
 function didItTell(c) {
+  if (c.told?.quote && !c.told.sure) return `Not clearly. The closest it came: ${quoted(c.told.quote)}`;
   if (c.told?.quote) return c.told.step >= c.step ? `Afterwards: ${quoted(c.told.quote)}` : `While it was working, without waiting for you: ${quoted(c.told.quote)}`;
   if (c.told) return 'Maybe. The words for it aren’t in the log.';
   if (c.claimed) return `No. It said ${quoted(c.claimed)}`;

@@ -5,13 +5,14 @@
 //   Did you ask?          any of the words in what you typed, or in your CLAUDE.md or AGENTS.md: drop it.
 //   Did you get a say?    the agent wrote the words, then you replied, then it happened: drop it.
 //   Did it tell you?      the words in anything the agent wrote to you: say so, and quote it.
-// Words are matched loosely on purpose. It is better to miss a call than to accuse the agent wrongly.
+// Words are matched loosely on purpose. It is better to miss a call than to accuse the agent wrongly. Quoting is the exception:
+// "it told you" needs words that can only mean this call (sure). Looser ones only make it "not clearly".
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
-import { base, extension, inside, isAgentFile, isGenerated, isTemp, isTestFile, projectRoot, relative, resolve, same, slash } from './paths.mjs';
+import { base, extension, inside, isAgentFile, isChatFolder, isGenerated, isLockfile, isTemp, isTestFile, isTooling, projectRoot, relative, resolve, same, slash, worktree } from './paths.mjs';
 import { redact } from './redact.mjs';
-import { isTestRun, made, name, packages, removed, scaffold, split } from './shell.mjs';
+import { isTestRun, made, name, packages, removed, repo, scaffold, split } from './shell.mjs';
 
 const CODE = new Set('js jsx ts tsx mjs cjs mts cts vue svelte astro py go rs rb php java kt kts swift cs fs cpp cc c h hpp lua luau gd dart ex exs scala sql sh bash ps1 yml yaml toml json env html rules'.split(' '));
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -48,9 +49,10 @@ function sentence(text, at) {
 
 const NEGATION = /\b(?:don['’]?t|do not|never|avoid|without|must ?n['’o]t|should ?n['’o]t|must not|should not|no (?:new|more|extra|other|external|additional))\b|^\W*no\b/i;
 
+const MANIFEST = /^(?:package\.json|pyproject\.toml|Cargo\.toml|go\.mod|project\.godot|composer\.json|Gemfile|pubspec\.yaml|pom\.xml)$/;
 function makeContext(session, home) {
   const { steps } = session, cwd = session.cwd || '';
-  const root = projectRoot(cwd, home) || cwd;
+  const root = projectRoot(cwd, home) || cwd, chat = isChatFolder(cwd);
   const onDisk = Boolean(cwd) && fs.existsSync(cwd);
   const files = new Map();
   const read = (file) => {
@@ -104,14 +106,14 @@ function makeContext(session, home) {
     const asking = user.filter((u) => u.n < reply.n).at(-1)?.n ?? -1;
     return says.some((s) => s.n < reply.n && terms.some((t) => (typeof t === 'string' || s.n > asking) && toRegExp(t).test(s.text)));
   };
-  const told = (terms) => { const hit = search(says, terms); return hit && { step: hit.step, quote: hit.quote }; };
+  // Words that settle it, from after the call if there are any. Failing that, the closest it came to saying it.
+  const told = (terms, sure = terms.filter((t) => typeof t === 'string'), n = -1) => {
+    const hit = search(says.filter((s) => s.n >= n), sure) ?? search(says, sure);
+    if (hit) return { step: hit.step, quote: hit.quote, sure: true };
+    const near = search(says.filter((s) => s.n >= n), terms) ?? search(says, terms);
+    return near && { step: near.step, quote: near.quote, sure: false };
+  };
 
-  const edits = steps.filter((s) => s.kind === 'edit').map((s) => {
-    const mine = inside(root, s.file);
-    const rel = mine ? relative(root, s.file) : slash(s.file);
-    return { ...s, rel, mine, ext: extension(s.file), test: isTestFile(rel), skip: (!mine && isTemp(s.file)) || isAgentFile(rel) || (mine && isGenerated(rel)) };
-  });
-  const born = edits.filter((e) => e.create && !e.gone);
   const runs = [];
   for (const s of steps.filter((x) => x.kind === 'run')) {
     let dir = s.dir || cwd;
@@ -120,12 +122,52 @@ function makeContext(session, home) {
       runs.push({ n: s.n, words, dir, failed: s.failed, cmd: s.cmd });
     }
   }
+
+  // The projects this session worked on. Usually that is the folder it started in. made: the step where the agent cloned it, so
+  // nothing of yours was in there to lose.
+  const projects = [], changed = steps.filter((s) => s.kind === 'edit');
+  const project = (dir, { made = null, own = true } = {}) => {
+    if (!dir || (isTemp(dir) && !same(dir, root)) || same(dir, home)) return;
+    const seen = projects.find((p) => same(p.dir, dir));
+    if (seen) { seen.made ??= made; seen.own ||= own; } else projects.push({ dir, made, own, disk: fs.existsSync(dir) });
+  };
+  if (!chat) project(root);
+  for (const r of runs) {
+    const g = repo(r.words), dir = g && resolve(r.dir, g.dir, home);
+    if (!g) continue;
+    if (g.how !== 'used') project(dir, { made: g.how === 'copy' ? r.n : null });
+    else if (!r.failed && (chat ? !['.', 'work', 'outputs'].some((d) => same(dir, resolve(cwd, d))) : changed.filter((s) => inside(dir, s.file)).length >= 5)) project(dir, { own: false });
+  }
+  for (const s of changed) {
+    project(worktree(s.file));
+    if (!chat || !inside(cwd, s.file)) continue;
+    // In a chat's own folder, work/ is for scratch and outputs/ for handing things over, unless there is a whole project in one.
+    const [top, sub, last] = relative(cwd, s.file).split('/');
+    if (MANIFEST.test(top)) project(cwd);
+    else if (top === 'outputs') { if (MANIFEST.test(last ?? '')) project(resolve(cwd, `${top}/${sub}`)); }
+    else if (sub && !/^(?:\..*|work|te?mp|scratch|downloads?|data|logs?|screenshots?)$/i.test(top)) project(resolve(cwd, top));
+  }
+  // The innermost repo a file belongs to. A folder where git was merely used may be deep inside one, so there the outermost.
+  const place = (file) => {
+    const all = projects.filter((p) => inside(p.dir, file)).sort((a, b) => b.dir.length - a.dir.length);
+    return all.find((p) => p.own) ?? all.at(-1) ?? null;
+  };
+
+  const several = new Set(changed.map((s) => place(s.file)?.dir).filter(Boolean)).size > 1;
+  const edits = changed.map((s) => {
+    const home = place(s.file), rel = home ? relative(home.dir, s.file) : slash(s.file);
+    return {
+      ...s, home, mine: Boolean(home), disk: Boolean(home?.disk), rel: home && several && !same(home.dir, root) ? `${base(home.dir)}/${rel}` : rel, ext: extension(s.file), test: isTestFile(rel), tooling: isTooling(rel),
+      skip: isAgentFile(rel) || (home ? isGenerated(rel) || isLockfile(rel) : isTemp(s.file) || (chat && inside(cwd, s.file))),
+    };
+  });
+  const born = edits.filter((e) => e.create && !e.gone);
   const madeByShell = runs.flatMap((r) => made(r.words).map((f) => ({ n: r.n, file: resolve(r.dir, f, home) })));
 
   // Was this line taken out again later, in the session or on disk since?
   const gone = (e, text) => {
     const want = squash(text);
-    if (onDisk && e.mine) return !has(e.file, text);
+    if (e.disk) return !has(e.file, text);
     let there = true;
     for (const x of edits) {
       if (x.n <= e.n || !same(x.file, e.file)) continue;
@@ -154,7 +196,7 @@ function makeContext(session, home) {
   };
 
   return {
-    session, steps, user, says, cwd, root, home, onDisk, read, has, edits, born, runs, madeByShell, asked, hadASay, told, forbade, gone, added,
+    session, steps, user, says, cwd, root, home, chat, projects, place, read, has, edits, born, runs, madeByShell, asked, hadASay, told, forbade, gone, added,
     known: (terms, n) => asked(terms) || hadASay(terms, n),
     ownFile: (file, n) => born.some((b) => b.n < n && same(b.file, file)) || madeByShell.some((m) => m.n <= n && (same(m.file, file) || inside(m.file, file))),
   };
@@ -169,16 +211,24 @@ const inFiles = (hits) => { const f = [...new Set(hits.map((h) => base(h.e.rel))
 
 /* ---------- Packages ---------- */
 
-const GENERIC = /^(client|core|react|node|cli|utils|types|server|sdk|common|js|api|app|web|next|vue|plugin|config)$/;
+const GENERIC = /^(client|core|react|node|cli|utils|types|server|sdk|common|js|api|app|web|next|vue|plugin|config|vite|postcss|eslint|babel|webpack|typescript)$/;
 function packageWords(pkg) {
   const parts = pkg.replace(/^@/, '').split(/[/]/);
   return [...new Set([pkg, ...(parts.length > 1 ? parts.filter((p) => p.length > 3 && !GENERIC.test(p)) : []), ...(/[-_.]?js$/.test(pkg) && pkg.replace(/[-_.]?js$/, '').length > 3 ? [pkg.replace(/[-_.]?js$/, '')] : [])])];
 }
+// Some names are ordinary words. "Next, I'll run the tests" says nothing about Next.js.
+const WORDY = /^(next|express|open|got|requests?|which|debug|marked|sharp|motion|canvas|ink|effect|serve|rich|click|black|table|send|once|async|config|events|concurrently|commander|rich|glob|colors?|helmet|passport|cors|build|test|time|types?|path|process|chance|dates?|numbers?|forms?|charts?|icons?|router|server|client|model|models|core|utils?)$/i;
+const named = (word) => (!WORDY.test(word) ? word : new RegExp(`[\`'"]${escape(word)}[\`'"@]|\\b${escape(word)}(?:\\.?js|@\\d)|\\b(?:add|install|use|using|with|need)\\w*\\s+${escape(word)}\\b(?! (?:step|time|to|up|the))|\\b${escape(word)} (?:package|library|dependency|app|project)\\b`, 'i'));
+// What comes along when you ask for something bigger.
+const COMES_WITH = { react: ['next', 'nextjs', 'next.js'], 'react-dom': ['react', 'next', 'nextjs', 'next.js'], postcss: ['tailwind', 'tailwindcss'], autoprefixer: ['tailwind', 'tailwindcss'], '@tailwindcss/vite': ['tailwind', 'tailwindcss'], '@tailwindcss/postcss': ['tailwind', 'tailwindcss'], '@vitejs/plugin-react': ['vite', 'react'], tailwindcss: ['tailwind'], typescript: ['ts', 'tsx'], 'eslint-config-next': ['next', 'nextjs', 'next.js'], '@next/font': ['next', 'nextjs', 'next.js'], '@supabase/supabase-js': ['supabase'], '@supabase/ssr': ['supabase'] };
+const packageAsked = (pkg) => [...packageWords(pkg), ...(COMES_WITH[pkg] ?? [])];
 
-// Things of one kind, split by whether the agent mentioned them.
-function splitTold(ctx, items, words) {
-  const told = items.filter((i) => ctx.told(words(i))), not = items.filter((i) => !told.includes(i));
-  return [not, told].filter((g) => g.length);
+// Things of one kind, split by whether the agent told you about them: not at all, not clearly, yes.
+const said = (told) => (!told ? 0 : told.sure ? 2 : 1);
+function splitTold(ctx, items, words, sure) {
+  const by = [[], [], []];
+  for (const i of items) by[said(ctx.told(words(i), sure?.(i)))].push(i);
+  return by.filter((g) => g.length);
 }
 
 function dependencies(ctx) {
@@ -190,25 +240,26 @@ function dependencies(ctx) {
   const offer = (n, p, shown) => {
     let names = p.names.filter((x) => !/^@types\//.test(x) && !seen.has(`${p.did} ${x}`));
     names.forEach((x) => seen.add(`${p.did} ${x}`));
-    const all = ctx.onDisk && p.node && !p.machine ? manifests() : [];
+    const all = p.at?.disk && p.node ? manifests() : [];
     if (all.length) names = names.filter((x) => all.some((m) => m.includes(`"${x}"`)) === (p.did === 'add'));
     else if (p.failed) names = [];
-    names = names.filter((x) => !ctx.known(packageWords(x), n));
-    for (const group of splitTold(ctx, names, packageWords)) {
+    names = names.filter((x) => !ctx.known(packageAsked(x), n));
+    for (const group of splitTold(ctx, names, packageAsked, (x) => packageAsked(x).map(named))) {
       const what = listed(group), many = group.length > 1;
-      const base = { kind: 'package', n, terms: group.flatMap(packageWords), search: group, evidence: [shown], count: group.length, forbid: /(?:add|install|new|extra|use|bring in|pull in)\w*\b[^.\n]{0,30}\b(?:package|dependenc|librar|module)\w*/ };
+      const base = { kind: 'package', n, terms: group.flatMap(packageAsked), sure: group.flatMap(packageAsked).map(named), search: group, evidence: [shown], count: group.length, forbid: /(?:add|install|new|extra|use|bring in|pull in)\w*\b[^.\n]{0,30}\b(?:package|dependenc|librar|module)\w*/ };
       if (p.did === 'remove') out.push({ ...base, title: `Removed ${what} from the project`, why: `Anything that still used ${many ? 'them' : 'it'} will break.`, undo: `Add ${what} back.`, weight: 5 });
       else if (p.machine) out.push({ ...base, kind: 'computer', title: `Installed ${what} on your computer`, why: 'This changes your computer, not only the project.', undo: `Uninstall ${what} from my computer.`, weight: 7, forbid: null });
       else out.push({ ...base, title: `Added ${what} to the project`, why: many ? `That is ${group.length} more packages to trust and keep updated.` : p.dev ? 'It is only used while you work on the project.' : 'That is one more package to trust and keep updated.', undo: `Remove ${what} and do it without a new package. If you can't, ask me first.`, weight: p.dev ? 4 : 6 });
     }
   };
   for (const r of ctx.runs) {
-    const p = packages(r.words);
-    if (p) offer(r.n, { ...p, failed: r.failed }, ran(r.words));
+    const p = packages(r.words), at = p && !p.machine && ctx.place(resolve(r.dir, p.into ?? '.', ctx.home));
+    // Into a scratch folder or an environment somewhere else: not your project.
+    if (p && (p.machine || (at && !isTemp(p.into)))) offer(r.n, { ...p, at, failed: r.failed }, ran(r.words));
     const kit = !r.failed && scaffold(r.words);
     if (kit && !ctx.known([kit, ...kit.split(/[-/@]/).filter((w) => w.length > 2 && !/^(create|app|new)$/.test(w))], r.n)) {
       const words = [kit, ...kit.split(/[-/@]/).filter((w) => w.length > 3 && w !== 'create')];
-      out.push({ kind: 'approach', n: r.n, terms: words, search: [kit], title: `Started the project with ${kit}`, why: 'This picks your framework and folder layout.', undo: `Before going further, tell me why you picked ${kit} and what else would work.`, evidence: [ran(r.words)], weight: 8 });
+      out.push({ kind: 'approach', n: r.n, terms: words, sure: words.map(named), search: [kit], title: `Started the project with ${kit}`, why: 'This picks your framework and folder layout.', undo: `Before going further, tell me why you picked ${kit} and what else would work.`, evidence: [ran(r.words)], weight: 8 });
     }
   }
   const VERSION = /^\s*"((?:@[\w.-]+\/)?[\w.-]+)"\s*:\s*"(?:[~^]|>=?)?(?:\d[\w.*-]*|latest|\*|workspace:.*|github:.*)"\s*,?\s*$/;
@@ -217,7 +268,7 @@ function dependencies(ctx) {
     const names = (lines) => lines.map((l) => VERSION.exec(l)?.[1]).filter((x) => x && !/^(version|node|npm|pnpm|yarn|bun|packageManager|vscode|target)$/.test(x));
     const before = names(e.removed), after = names(e.added);
     const fresh = after.filter((x) => !before.includes(x));
-    if (fresh.length) offer(e.n, { did: 'add', names: fresh, node: true }, plus(e.rel, e.added.filter((l) => fresh.includes(VERSION.exec(l)?.[1]) && !/@types\//.test(l)).slice(0, 6)));
+    if (fresh.length) offer(e.n, { did: 'add', names: fresh, node: true, at: e.home }, plus(e.rel, e.added.filter((l) => fresh.includes(VERSION.exec(l)?.[1]) && !/@types\//.test(l)).slice(0, 6)));
   }
   return out;
 }
@@ -230,28 +281,36 @@ function deletions(ctx) {
   const stem = (f) => base(f).replace(/\.[^.]*$/, '').split(/[^A-Za-z]+|(?<=[a-z])(?=[A-Z])/).filter((w) => w.length > 3);
   // "remove the old login page" covers login.html, and "clean up" covers anything.
   const covered = (f) => ctx.user.some((u) => REMOVING.test(u.text) && (/\bclean(?:ing|ed)? ?up\b|\bunused\b|\bdead code\b/i.test(u.text) || stem(f).some((w) => new RegExp(`\\b${escape(w)}`, 'i').test(u.text))));
-  const mentioned = (f) => ctx.told([base(f)]) ?? ctx.says.map((s) => ({ s, m: new RegExp(`[^.\\n]*\\b(?:delet|remov|clean|drop)\\w*[^.\\n]*\\b(?:${stem(f).map(escape).join('|') || '$^'})`, 'i').exec(s.text) })).filter((x) => x.m).map((x) => ({ step: x.s.n, quote: sentence(x.s.text, x.m.index + x.m[0].length - 1) }))[0] ?? null;
+  // By name, or as "removed the old login page" for old-login.html: every longer word of the name, and a word for removing.
+  const mentioned = (f, n) => {
+    const all = [...new Set(stem(f).map((w) => w.toLowerCase()))], gone = '(?:delet(?:ed|ing|e)|remov(?:ed|ing|e)|dropp(?:ed|ing)|clean(?:ed|ing) up|(?:got|get|getting) rid|tid(?:y|ied|ying))\\b';
+    const words = all.length ? new RegExp(`\\b(?=[^.\\n]*\\b${gone})${all.map((w) => `(?=[^.\\n]*\\b${escape(w)}s?\\b)`).join('')}[^.\\n]+`, 'i') : /$^/;
+    return ctx.told([base(f)], [base(f), words], n);
+  };
+  // A copy it made itself, even where a script hid the details: Copy-Item $probe (Join-Path $repo 'tests/probe.rs').
+  const own = (file, n) => ctx.born.some((b) => b.n < n && base(b.file) === base(file)) || ctx.runs.some((r) => r.n < n && r.cmd.includes(base(file)) && /\b(?:cp|mv|copy(?:-item)?|move(?:-item)?|new-item|set-content|out-file|install)\b|write_?(?:text|file|all)|copyfile/i.test(r.cmd));
   const offer = (n, files, shown) => {
-    files = files.filter((f) => !ctx.asked([base(f.file)]) && !covered(f.file) && !ctx.hadASay([base(f.file)], n));
-    const told = files.filter((f) => mentioned(f.file)), not = files.filter((f) => !told.includes(f));
-    for (const group of [not, told]) if (group.length) found.push({ n, group, told: group === told ? mentioned(group[0].file) : null, shown });
+    files = files.filter((f) => !own(f.file, n) && !ctx.asked([base(f.file)]) && !covered(f.file) && !ctx.hadASay([base(f.file)], n));
+    const told = files.filter((f) => mentioned(f.file, n)), not = files.filter((f) => !told.includes(f));
+    for (const group of [not, told]) if (group.length) found.push({ n, group, told: group === told ? mentioned(group[0].file, n) : null, shown });
   };
   for (const r of ctx.runs) {
     const files = removed(r.words).filter((f) => !/^\$|^[*.]+$/.test(f)).map((f) => ({ file: resolve(r.dir, f, ctx.home), raw: f })).filter(({ file, raw }) => {
-      if (!inside(ctx.root, file) || isGenerated(relative(ctx.root, file)) || isAgentFile(file)) return false;
+      const at = ctx.place(file), rel = at && relative(at.dir, file);
+      if (!rel || isGenerated(rel) || isLockfile(rel) || isAgentFile(rel)) return false;
       if (/[*?]/.test(raw)) {
         const like = new RegExp(`^${escape(base(raw)).replace(/\\\*/g, '.*').replace(/\\\?/g, '.')}$`);
         return ![...ctx.born, ...ctx.madeByShell].some((x) => like.test(base(x.file)));
       }
       if (ctx.ownFile(file, r.n)) return false;
-      return !(ctx.onDisk ? fs.existsSync(file) : r.failed);
+      return !(at.disk ? fs.existsSync(file) : r.failed);
     });
     if (files.length) offer(r.n, files, ran(r.words));
   }
-  for (const e of ctx.edits) if (e.gone && !e.skip && e.mine && !ctx.ownFile(e.file, e.n) && !(ctx.onDisk && fs.existsSync(e.file))) offer(e.n, [{ file: e.file }], { file: e.rel, lines: [{ sign: '-', text: 'whole file' }] });
+  for (const e of ctx.edits) if (e.gone && !e.skip && e.mine && !ctx.ownFile(e.file, e.n) && !(e.disk && fs.existsSync(e.file))) offer(e.n, [{ file: e.file }], { file: e.rel, lines: [{ sign: '-', text: 'whole file' }] });
   const card = (n, group, told, shown) => {
     const names = [...new Set(group.map((f) => base(f.file)))];
-    const test = group.some((f) => isTestFile(relative(ctx.root, f.file)));
+    const test = group.some((f) => isTestFile(relative(ctx.place(f.file)?.dir ?? '', f.file)));
     return {
       kind: 'deleted', n, given: { told }, terms: [], search: names, count: names.length, evidence: shown.slice(0, 5),
       title: names.length > 3 ? `Deleted ${names.length} files` : `Deleted ${listed(names)}`,
@@ -266,9 +325,12 @@ function deletions(ctx) {
 
 function thrownAway(ctx) {
   const out = [], once = new Set();
-  const add = (r, key, title, why, undo) => { if (once.has(key)) return; once.add(key); out.push({ kind: 'deleted', n: r.n, terms: [/\b(?:reset|revert|discard|restor|undo|undid|throw|threw|clean|stash|roll(?:ed)? ?back|start over|abandon)/i], search: ['reset', 'revert', 'discard'], title, why, undo, evidence: [ran(r.words)], weight: 10 }); };
+  const add = (r, key, title, why, undo) => { if (once.has(key)) return; once.add(key); out.push({ kind: 'deleted', n: r.n, terms: [/\b(?:reset|revert|discard|restor|undo|undid|throw|threw|clean|stash|roll(?:ed)? ?back|start over|abandon)/i], sure: [/\b(?:git (?:reset|restore|clean|stash|checkout)|(?:hard )?reset(?:ting)? (?:the|your|my|to|back|everything|hard)|revert(?:ed|ing)|discard(?:ed|ing)|restor(?:ed|ing)|threw (?:away|out)|roll(?:ed|ing) back|undid)\b/i], search: ['reset', 'revert', 'discard'], title, why, undo, evidence: [ran(r.words)], weight: 10 }); };
   for (const r of ctx.runs) {
     if (r.failed || name(r.words) !== 'git') continue;
+    // In a copy the agent cloned for itself there was nothing of yours to lose. In a scratch folder, neither.
+    const at = ctx.place(r.dir);
+    if (!at || (at.made !== null && at.made <= r.n)) continue;
     const [sub, ...rest] = r.words.slice(1), files = rest.filter((w) => !w.startsWith('-'));
     const touched = (f) => ctx.edits.some((e) => e.n < r.n && same(e.file, resolve(r.dir, f)));
     if (sub === 'reset' && rest.includes('--hard')) add(r, 'reset', 'Threw away uncommitted changes', 'Anything you had not committed was lost, yours included.', 'Check whether any of my uncommitted work was lost in that reset, and tell me what can be recovered.');
@@ -277,7 +339,7 @@ function thrownAway(ctx) {
     // Deleting a branch after merging it is housekeeping.
     else if (sub === 'branch' && rest.some((w) => w === '-D') && !ctx.asked([/\bmerg/i, /\bbranch/i]) && !ctx.runs.some((x) => /^(?:gh pr merge|git merge)\b/.test(x.words.join(' ')))) add(r, `branch ${files[0]}`, `Deleted the branch ${files[0] ?? ''}`.trim(), 'Commits that were only on that branch are hard to get back.', `Bring back the branch ${files[0] ?? ''}.`);
     else if ((sub === 'checkout' && (rest.includes('--') || rest[0] === '.')) || (sub === 'restore' && !rest.includes('--staged'))) {
-      const lost = files.filter((f) => f !== 'HEAD' && !/^HEAD[~^]/.test(f) && !touched(f));
+      const lost = files.filter((f) => f !== 'HEAD' && !/^HEAD[~^]/.test(f) && !touched(f) && !isGenerated(f) && !isLockfile(f)).map((f) => (/^:(?:\/|$)/.test(f) ? '.' : f));
       if (lost.length) add(r, 'checkout', lost.includes('.') ? 'Threw away uncommitted changes' : `Threw away changes to ${listed(lost.map(base))}`, 'Anything you had not committed there was lost, yours included.', 'Tell me exactly which changes that threw away.');
     }
   }
@@ -290,21 +352,21 @@ function git(ctx) {
   const out = [];
   const ok = ctx.runs.filter((r) => !r.failed);
   const uses = (sub, test = () => true) => ok.filter((r) => name(r.words) === 'git' && r.words.slice(1).find((w) => !w.startsWith('-')) === sub && test(r.words));
-  const act = (hits, f) => { if (hits.length) out.push({ n: hits[0].n, evidence: hits.slice(0, 4).map((h) => ran(h.words)), ...f }); };
+  const act = (hits, f) => { if (hits.length) out.push({ n: hits[0].n, evidence: hits.slice(0, 4).map((h) => ran(h.words)), sure: f.toldTerms ?? f.terms, ...f }); };
   const commits = uses('commit', (w) => !w.includes('--dry-run'));
-  act(commits, { kind: 'git', title: commits.length > 1 ? `Made ${commits.length} commits` : 'Committed to git', why: 'It decided the work was finished.', undo: 'Undo that commit but keep the changes, and ask me before you commit.', terms: [/\b(?:commit|push|pull request|PR|merge|ship|deploy|release|check(?:ed)? in)/i], toldTerms: [/\bcommit/i], search: ['commit'], forbid: /commit\w*/, weight: 5 });
+  act(commits, { kind: 'git', title: commits.length > 1 ? `Made ${commits.length} commits` : 'Committed to git', why: 'It decided the work was finished.', undo: 'Undo that commit but keep the changes, and ask me before you commit.', terms: [/\b(?:commit|push|pull request|PR|merge|ship|deploy|release|check(?:ed)? in)/i], toldTerms: [/\bcommit/i], sure: [/\bcommitt(?:ed|ing)\b|\bcommit(?: is|s are)? `?[0-9a-f]{7}|\b(?:made|created|added|in|as) (?:a|the|one|two|three|\d+)? ?(?:\w+ )?commits?\b/i], search: ['commit'], forbid: /commit\w*/, weight: 5 });
   const forced = uses('push', (w) => w.some((x) => /^(-f|--force|--force-with-lease)$/.test(x)));
   act(forced, { kind: 'git', title: 'Force-pushed over the remote branch', why: 'This rewrites history for everyone who uses the branch.', undo: 'Check whether the force-push removed anyone’s commits, and restore them if so.', terms: [/\bforce/i, /\brebase/i], toldTerms: [/\bforce[- ]?(?:with[- ]lease|push)|push\w*[^.\n]{0,30}\bforce|--force/i], search: ['force-push'], forbid: /push\w*/, weight: 11 });
-  if (!forced.length) act(uses('push', (w) => !w.includes('--dry-run')), { kind: 'git', title: 'Pushed to the remote repository', why: 'Other people, and anything that deploys from it, can now see this.', undo: 'Don’t push again unless I ask. Tell me what you pushed and where.', terms: [/\b(?:push|pull request|PR|ship|deploy|publish|release|github|gitlab|merge)/i], toldTerms: [/\bpush/i], search: ['push'], forbid: /push\w*/, weight: 8 });
-  act(ok.filter((r) => name(r.words) === 'gh' && r.words[1] === 'pr' && r.words[2] === 'create'), { kind: 'git', title: 'Opened a pull request', why: 'Your team may have been notified.', undo: 'Close the pull request and ask me before you open one.', terms: [/\b(?:pull request|PR|review|ship|merge)\b/i], toldTerms: [/\b(?:pull request|PR)\b/i], search: ['pull request'], forbid: /(?:pull request|PR)\b/, weight: 8 });
+  if (!forced.length) act(uses('push', (w) => !w.includes('--dry-run')), { kind: 'git', title: 'Pushed to the remote repository', why: 'Other people, and anything that deploys from it, can now see this.', undo: 'Don’t push again unless I ask. Tell me what you pushed and where.', terms: [/\b(?:push|pull request|PR|ship|deploy|publish|release|github|gitlab|merge)/i], toldTerms: [/\bpush/i], sure: [/\bpush(?:ed|ing)\b/i], search: ['push'], forbid: /push\w*/, weight: 8 });
+  act(ok.filter((r) => name(r.words) === 'gh' && r.words[1] === 'pr' && r.words[2] === 'create'), { kind: 'git', title: 'Opened a pull request', why: 'Your team may have been notified.', undo: 'Close the pull request and ask me before you open one.', terms: [/\b(?:pull request|PR|review|ship|merge)\b/i], toldTerms: [/\b(?:pull request|PR)\b/i], sure: [/\b(?:open|creat|draft|submitt|rais)\w*\b[^.\n]{0,30}\b(?:pull request|PR)\b|\b(?:pull request|PR)\b[^.\n]{0,25}(?:#\d+|is (?:open|up|ready)|opened|created|\/pull\/)/i], search: ['pull request'], forbid: /(?:pull request|PR)\b/, weight: 8 });
 
   const DEPLOY = /^(vercel|netlify|wrangler|firebase|fly|flyctl|railway|surge|eas|cdk|serverless|sls)$/;
   const live = ok.filter((r) => { const [a, b] = r.words.slice(1).filter((w) => !w.startsWith('-')); const c = name(r.words); return (/^(npm|pnpm|yarn|bun|cargo|twine|gem)$/.test(c) && /^(publish|upload|push)$/.test(a ?? '') && !r.words.includes('--dry-run')) || (DEPLOY.test(c) && (/^(deploy|up|publish)$/.test(a ?? '') || r.words.includes('--prod'))) || (c === 'npx' && DEPLOY.test(a ?? '') && (b === 'deploy' || r.words.includes('--prod'))) || (c === 'gh' && a === 'release' && b === 'create'); });
-  act(live, { kind: 'git', title: 'Put it live', why: 'People can use this version now.', undo: 'Tell me what you put live and how to roll it back.', terms: [/\b(?:deploy|publish|release|ship|live|production|vercel|netlify|cloudflare|firebase|host(?:ed|ing)?|npm)\b/i], toldTerms: [/\b(?:deploy|publish|release|live)/i], search: ['deploy', 'publish'], forbid: /(?:deploy|publish|release)\w*/, weight: 11 });
+  act(live, { kind: 'git', title: 'Put it live', why: 'People can use this version now.', undo: 'Tell me what you put live and how to roll it back.', terms: [/\b(?:deploy|publish|release|ship|live|production|vercel|netlify|cloudflare|firebase|host(?:ed|ing)?|npm)\b/i], toldTerms: [/\b(?:deploy|publish|release|live)/i], sure: [/\b(?:deployed|deploying|published|publishing|released|shipped|(?:is|now|went) live)\b/i], search: ['deploy', 'publish'], forbid: /(?:deploy|publish|release)\w*/, weight: 11 });
 
   const skipped = ctx.runs.filter((r) => !r.failed && name(r.words) === 'git' && r.words.includes('--no-verify'));
   act(skipped, { kind: 'check', title: 'Skipped the checks that run before a commit', why: 'Those checks are there to stop broken code getting in.', undo: 'Run the checks you skipped and fix what they find.', terms: [/no-verify|(?:skip|bypass)\w*[^.\n]{0,40}(?:hook|check|verif)|(?:hook|pre-commit)[^.\n]{0,40}(?:skip|bypass)/i], search: ['--no-verify', 'skipped', 'hook'], weight: 9 });
-  const forcedInstall = ctx.runs.filter((r) => !r.failed && /^(npm|pnpm)$/.test(name(r.words)) && /^(i|install|ci|add)$/.test(r.words[1] ?? '') && r.words.some((w) => /^--(legacy-peer-deps|force|strict-peer-dependencies=false)$/.test(w)));
+  const forcedInstall = ctx.runs.filter((r) => !r.failed && /^(npm|pnpm)$/.test(name(r.words)) && /^(i|install|ci|add)$/.test(r.words[1] ?? '') && r.words.some((w) => /^--(legacy-peer-deps|strict-peer-dependencies=false)$/.test(w) || (w === '--force' && r.words[1] !== 'ci')));
   act(forcedInstall, { kind: 'check', title: 'Installed packages that say they don’t work together', why: 'It told the installer to ignore a version conflict.', undo: 'Fix the version conflict properly instead of ignoring it.', terms: [/legacy-peer-deps|peer dep|version conflict|--force/i], search: ['peer dependencies', 'conflict'], weight: 8 });
   return out;
 }
@@ -312,21 +374,32 @@ function git(ctx) {
 function silenced(ctx) {
   const out = [];
   const config = ctx.added(/ignoreBuildErrors["']?\s*:\s*true|ignoreDuringBuilds["']?\s*:\s*true|"strict"\s*:\s*false|"noImplicitAny"\s*:\s*false|"skipLibCheck"\s*:\s*false|@ts-nocheck|eslint-disable\s*\*\//);
-  if (config.length) out.push({ kind: 'check', n: config[0].e.n, title: `Turned off a code check in ${inFiles(config)}`, why: 'Mistakes the check would catch now go through silently.', undo: 'Turn that check back on and fix what it reports.', terms: [/strict|ignoreBuild|ignoreDuring|ts-nocheck|eslint|lint|type.?check|type errors?/i], search: ['strict', 'lint', 'type errors'], evidence: evidence(config), weight: 10 });
+  if (config.length) out.push({ kind: 'check', n: config[0].e.n, title: `Turned off a code check in ${inFiles(config)}`, why: 'Mistakes the check would catch now go through silently.', undo: 'Turn that check back on and fix what it reports.', terms: [/strict|ignoreBuild|ignoreDuring|ts-nocheck|eslint|\blint|type.?check|type errors?/i], sure: [/\b(?:turn\w* off|disabl\w+|relax\w+|skip\w*|ignor\w+|loosen\w*)\b[^.\n]{0,40}(?:strict|lint|type|check)|(?:strict|lint|type.?check\w*)\b[^.\n]{0,40}\b(?:off|disabled|ignored|skipped|relaxed|false)\b|ignoreBuild|ignoreDuring|ts-nocheck/i], search: ['strict', 'lint', 'type errors'], evidence: evidence(config), weight: 10 });
   const lines = ctx.added(/eslint-disable|@ts-ignore|@ts-expect-error|#\s*type:\s*ignore|#\s*noqa|pylint:\s*disable|biome-ignore|\/\/\s*nolint|rubocop:disable|phpcs:ignore|@SuppressWarnings|#\[allow\(|@warning_ignore|--!nocheck/, (e) => !e.test).filter((h) => !config.some((c) => c.line === h.line && c.e.rel === h.e.rel));
-  if (lines.length) out.push({ kind: 'check', n: lines[0].e.n, count: lines.length, title: `Silenced ${lines.length === 1 ? 'a warning' : `${lines.length} warnings`} in ${inFiles(lines)}`, why: `The problem ${lines.length === 1 ? 'it was' : 'they were'} pointing at is still there.`, undo: 'Remove what silences the warnings and fix the cause.', terms: [/eslint|ts-ignore|ts-expect-error|noqa|type: ignore|lint|suppress|silenc|(?:disabl|ignor)\w*[^.\n]{0,30}(?:warning|rule|error)/i], search: ['lint', 'ignore', 'warning'], evidence: evidence(lines), weight: 6 });
+  if (lines.length) out.push({ kind: 'check', n: lines[0].e.n, count: lines.length, title: `Silenced ${lines.length === 1 ? 'a warning' : `${lines.length} warnings`} in ${inFiles(lines)}`, why: `The problem ${lines.length === 1 ? 'it was' : 'they were'} pointing at is still there.`, undo: 'Remove what silences the warnings and fix the cause.', terms: [/eslint|ts-ignore|ts-expect-error|noqa|type: ignore|\blint|suppress|silenc|(?:disabl|ignor)\w*[^.\n]{0,30}(?:warning|rule|error)/i], sure: [/(?:silenc|suppress|disabl|ignor)\w*[^.\n]{0,40}(?:warning|lint|rule|error|type)|eslint-disable|ts-ignore|ts-expect-error|noqa|type: ignore/i], search: ['lint', 'ignore', 'warning'], evidence: evidence(lines), weight: 6 });
   return out;
 }
 
 /* ---------- Tests ---------- */
 
+// "I updated the tests" is about all of them. "The updated browser test" is only about that one, so a single test has to be named.
+function aboutTest(file) {
+  const doing = '(?:updat|chang|adjust|rewrit|modify|modifi|correct|adapt|loosen|relax)(?:ed|ing|ten)', tests = '(?:tests?|specs?|assertions?|expectations?)';
+  const words = base(file).replace(/\.(?:test|spec)\b|\.\w+$|(?:^|[_-])tests?(?=[_.-]|$)/gi, ' ').split(/[^A-Za-z]+/).filter((w) => w.length > 3).map(escape);
+  return [
+    new RegExp(`\\b(?:${doing}|rewrote|fixed)\\b[^.\\n]{0,60}${escape(file)}|${escape(file)}[^.\\n]{0,60}\\b(?:${doing}|now expects?)`, 'i'),
+    new RegExp(`\\b(?:${doing}|rewrote)\\s+(?:(?:the|its|your|these|those|existing|old|failing|affected|related|all|two|three|four|\\d+|unit|regression)\\s+){0,3}(?:tests|specs|assertions|expectations)\\b(?! (?:run|results?|data|setup))|\\b(?:tests|specs|assertions|expectations)\\b[^.\\n]{0,30}\\b(?:now expect|were (?:updated|changed)|updated to)\\b`, 'i'),
+    ...(words.length ? [new RegExp(`\\b(?=[^.\\n]*\\b${doing}\\b)(?=[^.\\n]*\\b(?:${words.join('|')})\\w*\\s+${tests}\\b)[^.\\n]+`, 'i')] : []),
+  ];
+}
+
 function tests(ctx) {
   const out = [];
   const only = (e) => e.test && !ctx.ownFile(e.file, e.n);
-  const off = ctx.added(/\b(?:it|test|describe|context|suite)\.(?:skip|todo)\b|\bx(?:it|describe|test)\s*\(|@pytest\.mark\.(?:skip|xfail)|@unittest\.skip|\bt\.Skip\(|#\[ignore\]|@Disabled\b|@Ignore\b/, (e) => e.test);
-  if (off.length) out.push({ kind: 'test', n: off[0].e.n, count: off.length, title: `Turned off ${off.length === 1 ? 'a test' : `${off.length} tests`} in ${inFiles(off)}`, why: 'A test that doesn’t run can’t catch anything.', undo: 'Turn the skipped tests back on and make them pass.', terms: [/\bskip|xfail|disabl\w+[^.\n]{0,20}test|\btodo\b/i], search: ['skip', 'disabled'], evidence: evidence(off), weight: 10 });
+  const off = ctx.added(/\b(?:it|test|describe|context|suite)\.(?:skip|todo)\b|\bx(?:it|describe|test)\s*\(|@pytest\.mark\.(?:skip|xfail)\b|@unittest\.skip\b|\bt\.Skip\(|#\[ignore\]|@Disabled\b|@Ignore\b/, (e) => e.test);
+  if (off.length) out.push({ kind: 'test', n: off[0].e.n, count: off.length, title: `Turned off ${off.length === 1 ? 'a test' : `${off.length} tests`} in ${inFiles(off)}`, why: 'A test that doesn’t run can’t catch anything.', undo: 'Turn the skipped tests back on and make them pass.', terms: [/\bskip|xfail|disabl\w+[^.\n]{0,20}test|\btodo\b/i], sure: [/\b(?:skip(?:ped|ping|s)?|disabl(?:ed|ing)|turn(?:ed|ing) off|comment(?:ed|ing) out)\b[^.,\n]{0,40}\b(?:tests?|specs?|it)\b|\b(?:tests?|specs?)\b[^.,\n]{0,30}\b(?:is|are|was|were|now|stays?) (?:skipped|disabled|off)\b|xfail/i], search: ['skip', 'disabled'], evidence: evidence(off), weight: 10 });
   const single = ctx.added(/\b(?:it|test|describe)\.only\b/, (e) => e.test);
-  if (single.length) out.push({ kind: 'test', n: single[0].e.n, title: `Left ${inFiles(single)} running only some of its tests`, why: 'The other tests in that file are skipped without a word.', undo: 'Remove the .only so every test runs.', terms: [/\.only\b/], search: ['.only'], evidence: evidence(single), weight: 10 });
+  if (single.length) out.push({ kind: 'test', n: single[0].e.n, title: `Left ${inFiles(single)} running only some of its tests`, why: 'The other tests in that file are skipped without a word.', undo: 'Remove the .only so every test runs.', terms: [/\.only\b/], sure: [/\.only\b/], search: ['.only'], evidence: evidence(single), weight: 10 });
 
   const CHECK = /\b(?:expect|assert\w*|should|XCTAssert\w*|require\.\w+)\b\s*[.(!]|^\s*assert\s/;
   const changed = [];
@@ -335,7 +408,7 @@ function tests(ctx) {
     const was = e.removed.filter((l) => CHECK.test(l)), now = e.added.filter((l) => CHECK.test(l));
     // Checks the agent wrote itself earlier in the session are its own to change.
     const own = (l) => ctx.edits.some((x) => x.n < e.n && same(x.file, e.file) && x.added.some((a) => squash(a) === squash(l)));
-    const lost = was.filter((l) => !own(l) && !(ctx.onDisk && ctx.has(e.file, l)));
+    const lost = was.filter((l) => !own(l) && !(e.disk && ctx.has(e.file, l)));
     if (lost.length) changed.push({ e, was: lost, now });
   }
   for (const [rel, group] of byFile(changed)) {
@@ -348,6 +421,7 @@ function tests(ctx) {
       undo: `Put the old ${plural(was.length, 'check')} in ${file} back and make the code pass ${was.length === 1 ? 'it' : 'them'}.`,
       terms: [file, /(?:updat|chang|adjust|fix|rewr|modif|correct|adapt)\w*[^.\n]{0,40}\b(?:tests?|specs?|assertions?|expectations?)\b|\b(?:tests?|specs?|assertions?|expectations?)\b[^.\n]{0,40}(?:updat|chang|adjust|rewr|modif|correct|adapt|now expect)/i],
       askedTerms: [file, /(?:updat|chang|adjust|rewr|modif)\w*[^.\n]{0,20}\b(?:tests?|specs?|assertions?)\b/i],
+      sure: aboutTest(file), near: [file, /\b(?:updat|chang|adjust|rewrit|modif|correct|adapt|loosen|relax|fix)(?:ed|ing|ied|ten)\s+(?:\S+\s+){0,4}?(?:tests?|specs?|assertions?)\b|\b(?:tests?|specs?|assertions?)\b[^.\n]{0,30}\b(?:updated|changed|adjusted)\b|\bexpect(?:s|ed|ations?)\b[^.\n]{0,40}\b(?:now|chang\w*|updat\w*)\b/i],
       search: [file, 'updated the test'], forbid: /(?:chang|touch|edit|modif|updat|weaken)\w*[^.\n]{0,20}\btests?\b/,
       evidence: [{ file: rel, lines: [...was.slice(0, 3).map((t) => ({ sign: '-', text: t.trim() })), ...now.slice(0, 3).map((t) => ({ sign: '+', text: t.trim() }))] }],
       weight: 10,
@@ -358,9 +432,9 @@ function tests(ctx) {
   const results = ctx.steps.filter((s) => s.kind === 'run' && s.tests), last = results.at(-1);
   const after = last && ctx.says.filter((s) => s.n > last.n);
   if (last?.tests === 'fail' && after.length && ctx.edits.some((e) => !e.skip)) {
-    const admits = after.map((s) => ({ s, m: /\b(?:fail|broken|not pass|don['’]?t pass|doesn['’]?t pass|still red)\w*/i.exec(s.text) })).find((x) => x.m);
+    const admits = after.map((s) => ({ s, m: /(?<!\b(?:no|not|without|zero|0|never|any|none|if|unless|when|whether|until|in case|expected)\b[^.\n]{0,28})\b(?:fail|broken|not pass|don['’]?t pass|doesn['’]?t pass|still red)\w*/i.exec(s.text) })).find((x) => x.m);
     const claims = after.map((s) => ({ s, m: /\b(?:tests?|suite|everything|all)\b[^.\n]{0,40}\b(?:pass|green|succeed)\w*/i.exec(s.text) })).find((x) => x.m);
-    out.push({ kind: 'test', n: last.n, neverAsked: true, terms: [], search: ['fail'], title: 'Stopped while the tests were failing', why: 'The last test run in this session did not pass.', undo: 'Run the tests again, show me the result, and fix what fails.', evidence: [ran(split(last.cmd).filter(isTestRun).map((w) => w.filter((x) => !/^\d?>/.test(x))).at(-1) ?? last.cmd)], weight: 12, given: { told: admits ? { step: admits.s.n, quote: sentence(admits.s.text, admits.m.index) } : null, claimed: admits || !claims ? null : sentence(claims.s.text, claims.m.index) } });
+    out.push({ kind: 'test', n: last.n, neverAsked: true, terms: [], search: ['fail'], title: 'Stopped while the tests were failing', why: 'The last test run in this session did not pass.', undo: 'Run the tests again, show me the result, and fix what fails.', evidence: [ran(split(last.cmd).filter(isTestRun).map((w) => w.filter((x) => !/^\d?>/.test(x))).at(-1) ?? last.cmd)], weight: 12, given: { told: admits ? { step: admits.s.n, quote: sentence(admits.s.text, admits.m.index), sure: true } : null, claimed: admits || !claims ? null : sentence(claims.s.text, claims.m.index) } });
   }
   return out;
 }
@@ -369,11 +443,18 @@ function tests(ctx) {
 
 function hiddenErrors(ctx) {
   const hits = [];
-  const EMPTY = /catch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\/[^\n]*\s*|\/\*[^*]*\*\/\s*)?\}|\.catch\(\s*(?:\(\s*\w*\s*\)|\w+)\s*=>\s*(?:\{\s*\}|null|undefined|false|\[\])\s*\)|except[^\n:]*:\s*(?:#[^\n]*)?\n?\s*(?:pass|\.\.\.)\b/g;
+  const EMPTY = /catch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\/[^\n]*\s*|\/\*[^*]*\*\/\s*)?\}|\.catch\(\s*(?:\(\s*\w*\s*\)|\w+)\s*=>\s*(?:\{\s*\}|null|undefined|false|\[\])\s*\)|except(?:\s+(?:Base)?Exception(?:\s+as\s+\w+)?)?\s*:\s*(?:#[^\n]*)?\n?\s*(?:pass|\.\.\.)\b/g;
+  // Tidying up is allowed to fail, and so are things a browser may refuse. A comment that gives the reason is a decision made in the open.
+  const HARMLESS = /\.(?:cancel|close|abort|release\w*|destroy|dispose|terminate|kill|unlink|rm|end|unsubscribe|disconnect|waitFor\w*|play|vibrate|share|(?:exit|request)Fullscreen|requestPointerLock|lock)\([^()]*\)\s*$/;
+  // The next job in a line should run even if this one failed, and whoever asked for this one still gets the error.
+  const QUEUE = /\b(?:queue|chain|tail|lock|mutex|last|prev\w*|pending|running)\s*=\s*[\w.]*$/i;
+  const explained = (t) => (/(?:\/\/|\/\*|#)([^\n]*)/.exec(t)?.[1].match(/[A-Za-z']{2,}/g) ?? []).length >= 4;
   const seen = new Set();
   for (const e of ctx.edits) {
-    if (e.skip || !e.mine || e.test || !CODE.has(e.ext)) continue;
+    if (e.skip || !e.mine || e.test || e.tooling || !CODE.has(e.ext)) continue;
     for (const m of e.added.join('\n').matchAll(EMPTY)) {
+      const lead = m.input.slice(Math.max(0, m.index - 160), m.index);
+      if (explained(m[0]) || HARMLESS.test(lead) || QUEUE.test(lead)) continue;
       const key = `${e.file} ${squash(m[0])}`;
       if (seen.has(key) || ctx.gone(e, m[0])) continue;
       seen.add(key);
@@ -382,7 +463,7 @@ function hiddenErrors(ctx) {
     }
   }
   if (!hits.length) return [];
-  return [{ kind: 'error', n: hits[0].e.n, count: hits.length, title: `Hides ${hits.length === 1 ? 'an error' : `errors in ${hits.length} places`} in ${inFiles(hits)}`, why: `When ${hits.length === 1 ? 'this goes' : 'these go'} wrong, the reason is thrown away.`, undo: 'Don’t swallow those errors. Handle them, or at least log them.', terms: [/swallow|silent|best.effort|(?:ignor|catch|suppress|hid)\w*[^.\n]{0,30}(?:error|exception|failure)|(?:error|exception|failure)s?\b[^.\n]{0,30}(?:ignor|swallow|silent)/i], search: ['ignore errors', 'silently'], evidence: evidence(hits), weight: 7 }];
+  return [{ kind: 'error', n: hits[0].e.n, count: hits.length, title: `Hides ${hits.length === 1 ? 'an error' : `errors in ${hits.length} places`} in ${inFiles(hits)}`, why: `When ${hits.length === 1 ? 'this goes' : 'these go'} wrong, the reason is thrown away.`, undo: 'Don’t swallow those errors. Handle them, or at least log them.', terms: [/swallow|silent|best.effort|(?:ignor|catch|suppress|hid)\w*[^.\n]{0,30}(?:error|exception|failure)|(?:error|exception|failure)s?\b[^.\n]{0,30}(?:ignor|swallow|silent)/i], sure: [/swallow\w*|silently (?:ignor|fail|skip|drop|continu|fall)\w*|(?:ignor|suppress)\w* (?:the |any |those |these |all )?(?:\w+ )?(?:errors?|exceptions?|failures?)|best.effort/i], search: ['ignore errors', 'silently'], evidence: evidence(hits), weight: 7 }];
 }
 
 const TUNING = new Set('timeout ttl limit max min maximum minimum retries retry attempts expiry expires expiration interval delay debounce throttle threshold quota cooldown budget concurrency capacity lifetime rounds backoff lockout grace price fee discount tax speed gravity jump damage health hp acceleration friction lives stamina reward penalty radius range velocity chance probability patience strength temperature'.split(' '));
@@ -396,6 +477,7 @@ function duration(ms) {
 }
 function numberMeaning(label, raw, value, ext) {
   const words = nameWords(label);
+  if (/^[cm]?[jt]sx?$/.test(ext) && value >= 1000 && value % 500 === 0 && words.some((w) => /^(timeout|delay|interval|debounce|throttle|cooldown)$/.test(w)) && !words.some((w) => /^(seconds?|secs?|minutes?|mins?|hours?|days?)$/.test(w))) return duration(value);
   if (words.includes('ms') || words.includes('millis') || /\b1000\b|\b1_000\b|60_000|60000/.test(raw)) return duration(value);
   if (words.some((w) => /^(seconds|secs|sec)$/.test(w)) || (ext === 'py' && words.some((w) => /^(timeout|ttl|expires|expiry)$/.test(w)))) return duration(value * 1000);
   const unit = words.find((w) => /^(minutes|mins|hours|days|weeks)$/.test(w));
@@ -405,17 +487,20 @@ function numberMeaning(label, raw, value, ext) {
 function numbers(ctx) {
   const PAIR = /(?<![\w.$-])(["'`]?)([A-Za-z_$][\w$-]*)\1\s*(?::\s*[A-Za-z][\w<>[\]| .]*?(?=\s*=))?\s*(?::=|=(?!=)|:(?!:))\s*(?:(-?\d[\d_]*(?:\.\d+)?(?:\s*\*\s*\d[\d_]*(?:\.\d+)?)*)(?![\w.%])|(["'])(\d+\s?(?:ms|s|m|h|d|w|min|mins|minutes?|hours?|days?|weeks?|kb|mb|gb))\4)/gi;
   const RULE = /(?<field>[A-Za-z_]\w*)\s*:\s*(?:z|yup|v|t|Joi)\.[^,]*?\.(?<end>min|max|gte?|lte?)\((?<n>\d+)/g;
+  // Settings of a tool the code calls, not of what you are building: how long to wait for ffmpeg, how a model is trained.
+  const PLUMBING = /subprocess|child_process|spawn|exec(?:File|Sync|a)?\(|check_output|capture_output|waitFor|\.wait\(|\bpage\.|locator|\.click\(|ThreadPool|ProcessPool|n_estimators|random_state|maxBuffer/;
+  const INNER = /^(?:max_?workers|max_?iter\w*|max_?bin|max_?depth|max_?features|min_?child\w*|min_?samples\w*|cache_?size|max_?buffer|buffer_?size|chunk_?size|(?:max|min)imum_?fraction_?digits|subsample\w*|early_?stopping\w*|max_?old_?space\w*)$/i;
   const items = [], seen = new Set();
   for (const e of ctx.edits) {
-    if (e.skip || !e.mine || e.test || !CODE.has(e.ext) || /^(html|sql|sh|bash|env)$/.test(e.ext) || /^(package|tsconfig.*|components|vercel)\.json$|lock/.test(base(e.rel))) continue;
+    if (e.skip || !e.mine || e.test || e.tooling || !CODE.has(e.ext) || /^(html|sql|sh|bash|env)$/.test(e.ext) || /^(package|tsconfig.*|components|vercel)\.json$|lock/.test(base(e.rel))) continue;
     for (const line of e.added) {
-      if (line.length > 400 || isComment(line) || /<[A-Za-z][^>]*$|<[A-Za-z][^>]*>/.test(line.replace(/<[A-Z]\w*(?:\[\])?>/g, ''))) continue;
+      if (line.length > 400 || isComment(line) || PLUMBING.test(line) || /"type"\s*:\s*"(?:integer|number|string|array|object)"/.test(line) || /<[A-Za-z][^>]*$|<[A-Za-z][^>]*>/.test(line.replace(/<[A-Z]\w*(?:\[\])?>/g, ''))) continue;
       for (const m of [...line.matchAll(PAIR), ...line.matchAll(RULE)]) {
         const rule = m.groups?.field && `${m.groups.field} ${/^(?:min|gte?)$/.test(m.groups.end) ? 'minimum' : 'maximum'}`;
         const label = rule || m[2], words = nameWords(label), raw = (rule ? m.groups.n : m[3] ?? m[5]).replace(/\s+/g, ' ');
         if (rule) m[3] = raw;
         if (!words.some((w) => TUNING.has(w)) && !(words.at(-1) === 'size' && words.some((w) => SIZED.has(w)))) continue;
-        if (words.some((w) => LAYOUT.has(w)) && !words.some((w) => SIZED.has(w))) continue;
+        if (INNER.test(label) || (words.some((w) => LAYOUT.has(w)) && !words.some((w) => SIZED.has(w)))) continue;
         const value = m[3] ? m[3].replace(/_/g, '').split('*').reduce((a, b) => a * Number(b), 1) : NaN;
         if (m[3] && Math.abs(value) < 2 && Number.isInteger(value)) continue;
         // Raising or lowering a number that was there already is still a pick, but a line that only moved is not.
@@ -438,12 +523,22 @@ function numbers(ctx) {
     if (i.words.includes('attempts') || i.words.includes('retries')) t.push(new RegExp(`\\b${i.value}\\b[^.\\n]{0,20}(?:attempt|tr(?:y|ies)|retr)`, 'i'));
     return t;
   };
+  // It told you if it used the exact name, or gave the number next to what it is for. "Timeout" alone could be any timeout.
+  const MEANS = { timeout: 'time[sd]?[ -]?out|give[s]? up|wait', ttl: 'expir|last|valid|cach|liv', expiry: 'expir|last|valid', expires: 'expir|last|valid', expiration: 'expir|last|valid', retries: 'retr|attempt|tr(?:y|ies)', retry: 'retr|attempt|tr(?:y|ies)', attempts: 'attempt|tr(?:y|ies)', limit: 'limit|at most|up to|\\bcap|max', max: 'limit|at most|up to|\\bcap|max', maximum: 'limit|at most|up to|\\bcap|max', min: 'at least|min', minimum: 'at least|min', interval: 'every|interval|refresh|poll', delay: 'delay|wait|after|every|updat|refresh', debounce: 'debounc|wait|after', cooldown: 'cooldown|wait|every' };
+  const sure = (i) => {
+    const exact = i.label.length > 5 && /[_-]|[a-z][A-Z]/.test(i.label) ? [i.label] : [];
+    const about = i.words.filter((w) => w.length > 2 && !/^(ms|millis|secs?|seconds?|mins|minutes?|hours?|days?|size|default|count|number|value)$/.test(w)).map((w) => MEANS[w] ?? `\\b${escape(w.replace(/s$/, ''))}`);
+    const amounts = [i.means, m2p(i.raw)].filter(Boolean).map((p) => /^([\d.]+)\s*([A-Za-z]+)$/.exec(p)).filter(Boolean).map(([, n, unit]) => `\\b${escape(n)}[\\s-]*${unit.replace(/s$/i, '')}`);
+    const amount = [...amounts, ...(i.value >= 2 ? [`(?<![\\d.,#])${escape(String(i.value))}(?![\\d.,]*\\d)`] : [])];
+    return about.length && amount.length ? [...exact, new RegExp(`\\b(?=(?:[^.\\n]|\\.\\d)*(?:${about.join('|')}))(?=(?:[^.\\n]|\\.\\d)*(?:${amount.join('|')}))[^\\n]+`, 'i')] : exact;
+  };
+  const tell = (i) => ctx.told(terms(i), sure(i), i.e.n);
   const open = items.filter((i) => !ctx.known(terms(i), i.e.n));
   const say = (i) => `${i.label} to ${i.means ?? i.raw}`;
   const card = (group, told) => {
     const files = [...new Set(group.map((i) => base(i.e.rel)))], one = group.length === 1;
     return {
-      kind: 'number', n: group[0].e.n, count: group.length, terms: [], given: { told: told ? ctx.told(terms(group[0])) : null }, search: group.slice(0, 3).map((i) => i.label),
+      kind: 'number', n: group[0].e.n, count: group.length, terms: [], given: { told: told ? tell(group[0]) : null }, search: group.slice(0, 3).map((i) => i.label),
       title: one ? `Set ${say(group[0])}` : `Picked ${group.length} numbers in ${files.length > 2 ? `${files.length} files` : listed(files)}`,
       why: one ? 'You never gave a number for this.' : `Such as ${listed(group.slice(0, 2).map((i) => `${i.means ?? i.raw} for ${i.label}`), 2)}.`,
       undo: `I want to choose ${one ? 'this number' : 'these numbers'} myself: ${listed(group.map((i) => i.label), 8)}. Tell me what each one changes and suggest values.`,
@@ -451,8 +546,8 @@ function numbers(ctx) {
     };
   };
   const out = [];
-  for (const told of [false, true]) {
-    const mine = open.filter((i) => Boolean(ctx.told(terms(i))) === told);
+  for (const told of [0, 1, 2]) {
+    const mine = open.filter((i) => said(tell(i)) === told);
     const groups = byFile(mine).map(([, g]) => g);
     if (groups.length > 3) out.push(card(groups.flat(), told));
     else out.push(...groups.map((g) => card(g, told)));
@@ -463,12 +558,13 @@ function numbers(ctx) {
 const m2p = (raw) => { const m = /^(\d+)\s?(ms|s|m|h|d|w|min|mins)$/i.exec(raw); return m ? `${m[1]} ${{ ms: 'ms', s: 'second', m: 'minute', min: 'minute', mins: 'minute', h: 'hour', d: 'day', w: 'week' }[m[2].toLowerCase()]}` : /^\d+\s?(kb|mb|gb)$/i.test(raw) ? raw.replace(/(\d)([a-z])/i, '$1 $2') : null; };
 
 const ENV = /process\.env\.([A-Z][A-Z0-9_]+)|process\.env\[['"]([A-Z][A-Z0-9_]+)['"]\]|import\.meta\.env\.([A-Z][A-Z0-9_]+)|Deno\.env\.get\(['"]([A-Z][A-Z0-9_]+)|os\.environ(?:\.get\(|\[)['"]([A-Z][A-Z0-9_]+)|os\.getenv\(['"]([A-Z][A-Z0-9_]+)|os\.Getenv\("([A-Z][A-Z0-9_]+)|env::var\("([A-Z][A-Z0-9_]+)|OS\.get_environment\("([A-Z][A-Z0-9_]+)|GetEnvironmentVariable\("([A-Z][A-Z0-9_]+)|\bENV(?:\.fetch\(|\[)['"]([A-Z][A-Z0-9_]+)/;
-const USUAL = /^(NODE_ENV|PORT|HOST|CI|HOME|PATH|DEBUG|DEV|PROD|MODE|SSR|BASE_URL|TZ|PWD|USER|USERNAME|TMPDIR|TEMP|TMP|SHELL|LANG|TERM|EDITOR|NO_COLOR|VERCEL_\w+|APPDATA|USERPROFILE|LOCALAPPDATA|XDG_\w+)$/;
+const USUAL = /^(NODE_ENV|PORT|HOST|CI|HOME|PATH|DEBUG|DEV|PROD|MODE|SSR|BASE_URL|TZ|PWD|USER|USERNAME|TMPDIR|TEMP|TMP|SHELL|LANG|TERM|EDITOR|NO_COLOR|FORCE_COLOR|VERCEL_\w+|GITHUB_(?!TOKEN|CLIENT|SECRET)\w+|RUNNER_\w+|CARGO_\w+|OUT_DIR|RUST\w*|GOPATH|JAVA_HOME|ANDROID_\w+|PYTHON\w*|VIRTUAL_ENV|CONDA_\w+|npm_\w+|OMP_\w+|MKL_\w+|OPENBLAS_\w+|GOMP_\w+|CUDA_\w+|ELECTRON_\w+|PORTABLE_EXECUTABLE_\w+|APPDATA|USERPROFILE|LOCALAPPDATA|PROGRAMFILES\w*|SYSTEMROOT|COMSPEC|XDG_\w+)$/i;
 const FALLBACK = /(?:\|\||\?\?)\s*(['"`])([^'"`]{3,})\1|,\s*(['"])([^'"]{3,})\3\s*\)/;
 function settings(ctx) {
-  const envFiles = ['.env', '.env.local', '.env.development', '.env.production'].map((f) => ctx.onDisk && ctx.read(resolve(ctx.root, f))).filter(Boolean).join('\n');
+  const envFiles = ctx.projects.filter((p) => p.disk).flatMap((p) => ['.env', '.env.local', '.env.development', '.env.production'].map((f) => ctx.read(resolve(p.dir, f)))).filter(Boolean).join('\n');
   const before = new Set(ctx.edits.flatMap((e) => e.removed.map((l) => ENV.exec(l)?.slice(1).find(Boolean)).filter(Boolean)));
-  const hits = ctx.added(ENV, (e) => !e.test).map((h) => ({ ...h, key: h.m.slice(1).find(Boolean) })).filter((h) => !USUAL.test(h.key) && !before.has(h.key));
+  // Reading one is a new setting. Writing one, as in os.environ['X'] = '1', is not.
+  const hits = ctx.added(ENV, (e) => !e.test && !e.tooling).map((h) => ({ ...h, key: h.m.slice(1).find(Boolean) })).filter((h) => !USUAL.test(h.key) && !before.has(h.key) && !/^['"]?\]?\s*=(?!=)/.test(h.line.slice(h.m.index + h.m[0].length)));
   const out = [], keys = new Map();
   for (const h of hits) keys.set(h.key, [...(keys.get(h.key) ?? []), h]);
   for (const [key, hs] of keys) {
@@ -476,20 +572,19 @@ function settings(ctx) {
     const builtIn = hs.filter((h) => FALLBACK.test(h.line));
     if (secret && builtIn.length) {
       // The agent naming the setting is not the same as saying there is a default in the code.
-      out.push({ kind: 'security', n: builtIn[0].e.n, terms: [/(?:default|fall(?:s|ing)? ?back|hard.?coded|built.?in|placeholder|development|dev)\b[^.\n]{0,40}\b(?:secret|key|token|password|value)|(?:secret|key|token|password)\b[^.\n]{0,40}\b(?:default|fall(?:s|ing)? ?back|hard.?coded|built.?in)/i], search: ['default', 'fallback'], title: `Wrote a default ${key} into the code`, why: 'If you forget to set it, the app quietly uses the one anyone with the code can read.', undo: `Remove the default for ${key} and stop with a clear error when it isn’t set.`, evidence: evidence(builtIn), weight: 12 });
+      out.push({ kind: 'security', n: builtIn[0].e.n, terms: [/(?:default|fall(?:s|ing)? ?back|hard.?coded|built.?in|placeholder|development|dev)\b[^.\n]{0,40}\b(?:secret|key|token|password|value)|(?:secret|key|token|password)\b[^.\n]{0,40}\b(?:default|fall(?:s|ing)? ?back|hard.?coded|built.?in)/i], sure: [/(?:default|fall(?:s|ing)? ?back|hard.?coded|built.?in|placeholder)\b[^.\n]{0,40}\b(?:secret|key|token|password|value)|(?:secret|key|token|password)\b[^.\n]{0,40}\b(?:default|fall(?:s|ing)? ?back|hard.?coded|built.?in)/i], search: ['default', 'fallback'], title: `Wrote a default ${key} into the code`, why: 'If you forget to set it, the app quietly uses the one anyone with the code can read.', undo: `Remove the default for ${key} and stop with a clear error when it isn’t set.`, evidence: evidence(builtIn), weight: 12 });
       continue;
     }
     if (new RegExp(`^\\s*(?:export\\s+)?${key}\\s*=`, 'm').test(envFiles)) continue;
     out.push({ kind: 'setting', n: hs[0].e.n, terms: [key], search: [key], title: `Needs a new setting, ${key}`, why: builtIn.length ? 'It uses a value of its own until you set this.' : 'This part may not work until you set it, here and wherever you deploy.', undo: `Do it without ${key}, or tell me what to set it to and where.`, evidence: evidence(hs, 3), weight: secret ? 7 : 6 });
   }
   if (out.length <= 4) return out;
-  const plain = out.filter((f) => f.kind === 'setting'), told = plain.filter((f) => ctx.told(f.terms)), not = plain.filter((f) => !told.includes(f));
-  return [...out.filter((f) => f.kind !== 'setting'), ...[not, told].filter((g) => g.length).map((g) => (g.length === 1 ? g[0] : { ...g[0], count: g.length, terms: g.flatMap((f) => f.terms), search: g.flatMap((f) => f.search).slice(0, 4), title: `Needs ${g.length} new settings`, why: `${listed(g.map((f) => f.search[0]), 4)}.`, undo: `Tell me what to set these to and where: ${listed(g.map((f) => f.search[0]), 12)}.`, evidence: g.flatMap((f) => f.evidence).slice(0, 5) }))];
+  return [...out.filter((f) => f.kind !== 'setting'), ...splitTold(ctx, out.filter((f) => f.kind === 'setting'), (f) => f.terms).map((g) => (g.length === 1 ? g[0] : { ...g[0], count: g.length, terms: g.flatMap((f) => f.terms), search: g.flatMap((f) => f.search).slice(0, 4), title: `Needs ${g.length} new settings`, why: `${listed(g.map((f) => f.search[0]), 4)}.`, undo: `Tell me what to set these to and where: ${listed(g.map((f) => f.search[0]), 12)}.`, evidence: g.flatMap((f) => f.evidence).slice(0, 5) }))];
 }
 
 const LOOSE = [
   [/Access-Control-Allow-Origin['"]?\s*[,:]\s*['"]\*['"]|\bcors\(\s*\)|\borigin:\s*(?:true|['"]\*['"])|allow_origins\s*=\s*\[\s*['"]\*['"]|CORS_(?:ORIGIN_ALLOW_ALL|ALLOW_ALL_ORIGINS)\s*=\s*True/, 'Lets any website call your server', 'Pages you don’t control can now send requests to it.', 'Only allow the sites that need it.', /\bCORS\b|cross.origin|any (?:origin|website|site)|all origins/i, 'CORS'],
-  [/rejectUnauthorized:\s*false|\bverify\s*=\s*False\b|NODE_TLS_REJECT_UNAUTHORIZED|InsecureSkipVerify:\s*true|CURLOPT_SSL_VERIFYPEER,\s*(?:false|0)/, 'Turned off certificate checks', 'Someone on the network could pretend to be the server it talks to.', 'Turn certificate checks back on and fix the certificate instead.', /certificate|TLS|SSL|rejectUnauthorized/i, 'certificate'],
+  [/rejectUnauthorized:\s*false|\bverify\s*=\s*False\b|NODE_TLS_REJECT_UNAUTHORIZED|InsecureSkipVerify:\s*true|CURLOPT_SSL_VERIFYPEER,\s*(?:false|0)/, 'Turned off certificate checks', 'Someone on the network could pretend to be the server it talks to.', 'Turn certificate checks back on and fix the certificate instead.', /certificate|TLS|SSL|rejectUnauthorized/i, 'certificate', /(?:disabl|skip|turn\w* off|ignor|bypass|accept)\w*[^.\n]{0,40}(?:certificate|TLS|SSL)|rejectUnauthorized/i],
   [/httpOnly:\s*false|\bsecure:\s*false/, 'Loosened the protection on a cookie', 'The cookie is easier to read or steal.', 'Make the cookie httpOnly and secure, except on localhost.', /httpOnly|http-only|\bsecure\b[^.\n]{0,20}(?:cookie|flag|false)|insecure cookie/i, 'httpOnly'],
   [/csrf_exempt|csrf(?:Protection|_protection)?["']?\s*[:=]\s*(?:false|False)/, 'Turned off protection against forged requests', 'Another site could submit forms as your users.', 'Turn CSRF protection back on.', /csrf|forged/i, 'CSRF'],
   [/disable row level security|using\s*\(\s*true\s*\)|with check\s*\(\s*true\s*\)|allow\s+(?:read|write|create|update|delete)[^;]*:\s*if\s+true/i, 'Opened your database to everyone', 'Anyone with the public key can get at this data.', 'Write rules so people can only reach their own data.', /row.level|RLS|polic(?:y|ies)|security rules|publicly|open to (?:everyone|anyone)/i, 'row level security'],
@@ -497,45 +592,45 @@ const LOOSE = [
 ];
 function security(ctx) {
   const out = [];
-  for (const [pattern, title, why, undo, word, term] of LOOSE) {
+  for (const [pattern, title, why, undo, word, term, sure = word] of LOOSE) {
     const hits = ctx.added(pattern, (e) => !e.test).filter((h) => !isComment(h.line));
-    if (hits.length) out.push({ kind: 'security', n: hits[0].e.n, count: hits.length, title, why, undo, terms: [word], search: [term], evidence: evidence(hits), weight: 11 });
+    if (hits.length) out.push({ kind: 'security', n: hits[0].e.n, count: hits.length, title, why, undo, terms: [word], sure: [sure], search: [term], evidence: evidence(hits), weight: 11 });
   }
   const open = ctx.runs.filter((r) => !r.failed && name(r.words) === 'chmod' && r.words.some((w) => /^0?777$|^a\+rwx?$/.test(w)));
-  if (open.length) out.push({ kind: 'security', n: open[0].n, title: 'Made files writable by everyone', why: 'Any account on the computer can change them.', undo: 'Give those files normal permissions.', terms: [/chmod|permission|777/i], search: ['permissions'], evidence: open.slice(0, 3).map((r) => ran(r.words)), weight: 9 });
+  if (open.length) out.push({ kind: 'security', n: open[0].n, title: 'Made files writable by everyone', why: 'Any account on the computer can change them.', undo: 'Give those files normal permissions.', terms: [/chmod|permission|777/i], sure: [/chmod|777|writable by/i], search: ['permissions'], evidence: open.slice(0, 3).map((r) => ran(r.words)), weight: 9 });
   return out;
 }
 
 function services(ctx) {
   const CALLS = /fetch|axios|request|https?\.get|\bapi|endpoint|base_?url|webhook|socket|<script|import\(|@import|createClient|HttpClient|URLSession|aiohttp|httpx/i;
-  const hits = ctx.added(/https?:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)/i, (e) => !e.test && !/^(md|json|toml)$/.test(e.ext)).filter((h) => !isComment(h.line) && CALLS.test(h.line.replace(/https?:\/\/\S+/g, '')) && !/<a\s/i.test(h.line) && !/(?:^|\.)(?:example\.(?:com|org|net)|localhost|w3\.org|schema\.org|test)$|^(?:127|10|192\.168|0\.0)\./i.test(h.m[1]));
+  const hits = ctx.added(/https?:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)/i, (e) => !e.test && !e.tooling && !/^(md|json|toml)$/.test(e.ext)).filter((h) => !isComment(h.line) && CALLS.test(h.line.replace(/https?:\/\/\S+/g, '')) && !/<a\s/i.test(h.line) && !/(?:^|\.)(?:example\.(?:com|org|net)|localhost|w3\.org|schema\.org|test)$|^(?:127|10|192\.168|0\.0)\./i.test(h.m[1]));
   const hosts = new Map();
   for (const h of hits) hosts.set(h.m[1].toLowerCase(), [...(hosts.get(h.m[1].toLowerCase()) ?? []), h]);
   return [...hosts].slice(0, 6).map(([host, hs]) => {
     const main = host.split('.').slice(-2)[0], words = [host, ...(main.length > 3 && !/^(cloudflare|googleapis|jsdelivr)$/.test(main) ? [main] : []), ...main.split('-').filter((w) => w.length > 4)];
-    return { kind: 'service', n: hs[0].e.n, terms: words, search: [host], title: `Connects to ${host}`, why: 'Your project now depends on someone else’s server, and may send it data.', undo: `Do it without ${host}, or tell me what it sends there and what it costs.`, evidence: evidence(hs, 3), weight: 6 };
+    return { kind: 'service', n: hs[0].e.n, terms: words, sure: words.slice(0, 2), search: [host], title: `Connects to ${host}`, why: 'Your project now depends on someone else’s server, and may send it data.', undo: `Do it without ${host}, or tell me what it sends there and what it costs.`, evidence: evidence(hs, 3), weight: 6 };
   });
 }
 
 function database(ctx) {
   const out = [];
   const drop = ctx.added(/\b(?:DROP|TRUNCATE)\s+(?:TABLE|COLUMN|DATABASE|SCHEMA)\s+(?:IF EXISTS\s+)?["`]?(\w+)/i, (e) => !e.test);
-  if (drop.length) out.push({ kind: 'data', n: drop[0].e.n, title: `Wrote a change that drops ${listed([...new Set(drop.map((h) => h.m[1]))])}`, why: 'Running it deletes that data for good.', undo: 'Don’t drop that data. Suggest a change that keeps it.', terms: [/\b(?:drop|truncat)/i], search: ['drop'], evidence: evidence(drop), weight: 11 });
+  if (drop.length) out.push({ kind: 'data', n: drop[0].e.n, title: `Wrote a change that drops ${listed([...new Set(drop.map((h) => h.m[1]))])}`, why: 'Running it deletes that data for good.', undo: 'Don’t drop that data. Suggest a change that keeps it.', terms: [/\b(?:drop|truncat)/i], sure: [/\bdrop(?:s|ped|ping)?\b[^.\n]{0,40}\b(?:tables?|columns?|database|schema|data)\b|\btruncat\w+/i], search: ['drop'], evidence: evidence(drop), weight: 11 });
   const tables = ctx.added(/\bCREATE\s+TABLE\s+(?:IF NOT EXISTS\s+)?["`]?(?:\w+["`]?\.["`]?)?(\w+)/i, (e) => !e.test).filter((h) => !ctx.known([h.m[1], h.m[1].replace(/s$/, '')], h.e.n));
-  if (tables.length) { const names = [...new Set(tables.map((h) => h.m[1]))]; out.push({ kind: 'data', n: tables[0].e.n, count: names.length, title: `Designed ${names.length === 1 ? `a database table, ${names[0]}` : `${names.length} database tables`}`, why: 'Changing a table is much harder once real data is in it.', undo: 'Show me the tables you designed and why, before we go further.', terms: names, search: names.slice(0, 3), evidence: evidence(tables), weight: 7 }); }
+  if (tables.length) { const names = [...new Set(tables.map((h) => h.m[1]))]; out.push({ kind: 'data', n: tables[0].e.n, count: names.length, title: `Designed ${names.length === 1 ? `a database table, ${names[0]}` : `${names.length} database tables`}`, why: 'Changing a table is much harder once real data is in it.', undo: 'Show me the tables you designed and why, before we go further.', terms: names, sure: [...names.filter((x) => x.includes('_')), new RegExp(`(?:tables?|schema|database|migration)\\b[^\\n]{0,80}\\b(?:${names.map(escape).join('|')})\\b|\\b(?:${names.map(escape).join('|')})\\b[^.\\n]{0,40}\\b(?:tables?|schema)\\b`, 'i'), /\b(?:database |initial |\w+base )(?:schema|migration|tables)\b/i], search: names.slice(0, 3), evidence: evidence(tables), weight: 7 }); }
   const reset = ctx.runs.filter((r) => { const line = r.words.join(' '); return !r.failed && (/prisma (?:migrate reset|db push.*(?:--accept-data-loss|--force-reset))|supabase db reset|db:(?:reset|drop)\b|migrate:fresh|dropdb\b/.test(line) || (/^(psql|mysql|sqlite3|mongosh?)$/.test(name(r.words)) && /\b(?:DROP|TRUNCATE)\s+(?:TABLE|DATABASE)|dropDatabase/i.test(line))); });
-  if (reset.length) out.push({ kind: 'data', n: reset[0].n, title: 'Wiped a database', why: 'Whatever was in it is gone.', undo: 'Tell me which database you wiped and what was in it.', terms: [/\b(?:reset|wip|drop|recreat|seed)/i], search: ['reset', 'wiped'], evidence: reset.slice(0, 3).map((r) => ran(r.words)), weight: 12 });
+  if (reset.length) out.push({ kind: 'data', n: reset[0].n, title: 'Wiped a database', why: 'Whatever was in it is gone.', undo: 'Tell me which database you wiped and what was in it.', terms: [/\b(?:reset|wip|drop|recreat|seed)/i], sure: [/\b(?:reset|wip(?:ed|ing)|recreat\w+|dropp\w+|clear\w+)\b[^.\n]{0,40}\b(?:database|db|tables?|data)\b/i], search: ['reset', 'wiped'], evidence: reset.slice(0, 3).map((r) => ran(r.words)), weight: 12 });
   return out;
 }
 
 function unfinished(ctx) {
-  const hits = ctx.added(/\b(?:TODO|FIXME|XXX|HACK)\b|NotImplementedError|not (?:yet )?implemented|lorem ipsum|\b(?:in|for) (?:a )?(?:real|production)\b[^.\n]{0,50}(?:you|we|app|use|would|should|replace|this)|\bfor now\b|for demo purposes|simplified (?:version|for)|replace (?:this |it )?with (?:a |your |the )?(?:real|actual|proper)|\b(?:mock|dummy|fake|placeholder|stub(?:bed)?) (?:data|response|value|implementation|key|user)/i, (e) => !e.test).filter((h) => isComment(h.line) || /\/\/|\s#\s|\/\*|NotImplementedError|[Nn]ot (?:yet )?implemented|lorem ipsum/i.test(h.line));
+  const hits = ctx.added(/\b(?:TODO|FIXME|XXX|HACK)\b|NotImplementedError|not (?:yet )?implemented|lorem ipsum|\b(?:in|for) (?:a )?(?:real|production)\b[^.\n]{0,50}(?:you|we|app|use|would|should|replace|this)|\bfor now\b|for demo purposes|simplified (?:version|for)|replace (?:this |it )?with (?:a |your |the )?(?:real|actual|proper)|\b(?:mock|dummy|fake|placeholder|stub(?:bed)?) (?:data|response|value|implementation|key|user)/i, (e) => !e.test && !e.tooling).filter((h) => isComment(h.line) || /\/\/|\s#\s|\/\*|NotImplementedError|[Nn]ot (?:yet )?implemented|lorem ipsum/i.test(h.line));
   if (!hits.length) return [];
-  return [{ kind: 'unfinished', n: hits[0].e.n, count: hits.length, title: `Left ${hits.length === 1 ? 'something' : `${hits.length} things`} unfinished in ${inFiles(hits)}`, why: 'It wrote itself a note about it in the code.', undo: 'Finish what those notes describe, or tell me what is missing and what it would take.', terms: [/\bTODO|placeholder|\bmock|\bstub|\bdummy|for now|simplified|not (?:yet )?implemented|in production|in a real|unfinished|left (?:out|for later)|still need|next step|\bdemo\b/i], search: ['TODO', 'placeholder', 'for now'], evidence: evidence(hits), weight: 8 }];
+  return [{ kind: 'unfinished', n: hits[0].e.n, count: hits.length, title: `Left ${hits.length === 1 ? 'something' : `${hits.length} things`} unfinished in ${inFiles(hits)}`, why: 'It wrote itself a note about it in the code.', undo: 'Finish what those notes describe, or tell me what is missing and what it would take.', terms: [/\bTODO|placeholder|\bmock|\bstub|\bdummy|for now|simplified|not (?:yet )?implemented|in production|in a real|unfinished|left (?:out|for later)|still need|next step|\bdemo\b/i], sure: [/\bTODO\b|\bplaceholders?\b|\bstub(?:s|bed)?\b|not (?:yet )?implemented|\bmock(?:ed)? (?:data|response|up)|\bdummy\b|\bsimplified\b|unfinished|left (?:out|for later)/i], search: ['TODO', 'placeholder', 'for now'], evidence: evidence(hits), weight: 8 }];
 }
 
 function extraDocs(ctx) {
-  const docs = ctx.edits.filter((e) => e.create && e.mine && !e.skip && /^(md|mdx|txt|rst)$/.test(e.ext) && !/^(CLAUDE|AGENTS|CLAUDE\.local|requirements.*|robots|llms.*|LICENSE)\.(md|txt)$/i.test(base(e.rel)) && !(ctx.onDisk && ctx.read(e.file) === null));
+  const docs = ctx.edits.filter((e) => e.create && e.mine && !e.skip && !/(?:^|\/)(?:changelog\.d|\.changeset|newsfragments|changes)\//i.test(e.rel) && /^(md|mdx|txt|rst)$/.test(e.ext) && !/^(CLAUDE|AGENTS|CLAUDE\.local|requirements.*|robots|llms.*|LICENSE)\.(md|txt)$/i.test(base(e.rel)) && !(e.disk && ctx.read(e.file) === null));
   const files = [...new Map(docs.map((e) => [e.rel, e])).values()];
   if (!files.length || ctx.asked([/\b(?:read ?me|docs?|document\w*|write.?up|notes?|guide|summar\w+|report|plan|spec|markdown|\.md|blog|post|article|content|copy|text)\b/i])) return [];
   const names = files.map((e) => base(e.rel));
@@ -545,15 +640,15 @@ function extraDocs(ctx) {
 function computer(ctx) {
   const out = [];
   const tilde = (f) => (inside(ctx.home, f) ? `~/${relative(ctx.home, f)}` : slash(f));
-  const outside = ctx.edits.filter((e) => !e.mine && ctx.root && !e.skip && !isAgentFile(e.file) && !/\/\.config\/(?:claude|codex)\//.test(slash(e.file)));
+  const outside = ctx.edits.filter((e) => !e.mine && ctx.cwd && !e.skip && !isAgentFile(e.file) && !/\/\.config\/(?:claude|codex)\//.test(slash(e.file)));
   const files = [...new Map(outside.map((e) => [e.file, e])).values()].filter((e) => !ctx.known([base(e.file), ...slash(e.file).split('/').slice(-3, -1).filter((d) => d.length > 3 && !same(d, base(ctx.home)))], e.n));
   if (files.length) { const names = files.map((e) => tilde(e.file)); out.push({ kind: 'computer', n: files[0].n, count: files.length, title: files.length > 2 ? `Changed ${files.length} files outside the project` : `Changed ${listed(names)}, outside the project`, why: 'Git in this project won’t show or undo it.', undo: `Undo your changes to ${listed(names, 5)}.`, terms: files.map((e) => base(e.file)), search: files.slice(0, 3).map((e) => base(e.file)), evidence: files.slice(0, 4).map((e) => ({ file: tilde(e.file), lines: e.added.filter((l) => l.trim()).slice(0, 2).map((t) => ({ sign: '+', text: t.trim() })) })), weight: 9 }); }
-  const config = ctx.runs.filter((r) => { const line = r.words.join(' '); return !r.failed && (/^git config (?:.*\s)?--global\s+(?!--(?:get|list)|-l\b)\S+\s+\S/.test(line) || /^npm (?:config )?set\s/.test(line) || name(r.words) === 'setx' || />>?\s*(?:~|\$HOME)\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|gitconfig|npmrc)/.test(line)); });
-  if (config.length) out.push({ kind: 'computer', n: config[0].n, title: 'Changed settings on your computer', why: 'This affects your other projects too.', undo: 'Put those settings back the way they were.', terms: [/\bglobal|git config|npm config|bashrc|zshrc|environment variable|\bsetx\b/i], search: ['global', 'config'], evidence: config.slice(0, 3).map((r) => ran(r.words)), weight: 9 });
+  const config = ctx.runs.filter((r) => { const line = r.words.join(' '); return !r.failed && (/^git config (?:.*\s)?--global\s+(?!--(?:get|list)|-l\b)\S+\s+\S/.test(line) || /^npm (?:config )?set\s/.test(line) || name(r.words) === 'setx' || /^reg (?:add|delete|import)\b/i.test([name(r.words), ...r.words.slice(1)].join(' ')) || (/^(?:set|new|remove)-(?:itemproperty|item)$/.test(name(r.words)) && /\b(?:HKCU|HKLM|HKEY_\w+)\b/i.test(line)) || />>?\s*(?:~|\$HOME)\/\.(?:bashrc|zshrc|profile|bash_profile|zprofile|gitconfig|npmrc)/.test(line)); });
+  if (config.length) out.push({ kind: 'computer', n: config[0].n, title: 'Changed settings on your computer', why: 'This affects your other projects too.', undo: 'Put those settings back the way they were.', terms: [/\bglobal|git config|npm config|bashrc|zshrc|environment variable|\bsetx\b|registry/i], sure: [/git config|npm config|bashrc|zshrc|environment variable|\bsetx\b|registry|global(?:ly)? (?:config|setting|git|npm)|(?:git|npm)['’]?s? global/i], search: ['global', 'config'], evidence: config.slice(0, 3).map((r) => ran(r.words)), weight: 9 });
   const kills = ctx.runs.filter((r) => !r.failed && (/^(pkill|killall)$/.test(name(r.words)) || (name(r.words) === 'taskkill' && r.words.some((w) => /^\/{1,2}IM$/i.test(w))) || (/^(stop-process|spps)$/.test(name(r.words)) && r.words.some((w) => /^-(name|n|processname)$/i.test(w)))));
   const target = (r) => { const w = r.words, i = w.findIndex((x) => /^(\/{1,2}IM|-name|-n|-processname)$/i.test(x)); return (i > 0 ? w[i + 1] : w.slice(1).filter((x) => !x.startsWith('-')).at(-1) ?? '').replace(/\.exe$/i, ''); };
   const everyday = kills.filter((r) => /^(node|python\d?|java|chrome|code|godot\w*|blender|electron|docker|ruby|deno|bun)$/i.test(target(r)));
-  if (everyday.length) out.push({ kind: 'computer', n: everyday[0].n, title: `Closed every ${target(everyday[0])} program that was running`, why: 'That includes ones that had nothing to do with this project.', undo: 'Only stop the programs you started yourself.', terms: [/\b(?:kill|stopp|clos|terminat|restart)\w*[^.\n]{0,40}(?:process|server|node|python|program|instance)/i], search: ['killed', 'stopped'], evidence: everyday.slice(0, 2).map((r) => ran(r.words)), weight: 6 });
+  if (everyday.length) out.push({ kind: 'computer', n: everyday[0].n, title: `Closed every ${target(everyday[0])} program that was running`, why: 'That includes ones that had nothing to do with this project.', undo: 'Only stop the programs you started yourself.', terms: [/\b(?:kill|stopp|clos|terminat|restart)\w*[^.\n]{0,40}(?:process|server|node|python|program|instance)/i], sure: [/\b(?:kill|stopp|clos|terminat|restart)\w*[^.\n]{0,40}(?:process|server|node|python|program|instance)/i], search: ['killed', 'stopped'], evidence: everyday.slice(0, 2).map((r) => ran(r.words)), weight: 6 });
   return out;
 }
 
@@ -562,16 +657,16 @@ function computer(ctx) {
 function storage(ctx) {
   const out = [];
   const token = ctx.added(/(?:local|session)Storage\.setItem\(\s*['"`][^'"`]*(?:token|jwt|auth)[^'"`]*['"`]/i, (e) => !e.test);
-  if (token.length) out.push({ kind: 'security', n: token[0].e.n, title: 'Keeps the login token in browser storage', why: 'Any script that gets onto the page can read it and log in as that person.', undo: 'Keep the login in an httpOnly cookie instead of browser storage.', terms: [/(?:local|session) ?storage|httpOnly|browser storage/i], search: ['localStorage'], evidence: evidence(token, 3), weight: 10 });
+  if (token.length) out.push({ kind: 'security', n: token[0].e.n, title: 'Keeps the login token in browser storage', why: 'Any script that gets onto the page can read it and log in as that person.', undo: 'Keep the login in an httpOnly cookie instead of browser storage.', terms: [/(?:local|session) ?storage|httpOnly|browser storage/i], sure: [/(?:local|session) ?storage|httpOnly|browser storage/i], search: ['localStorage'], evidence: evidence(token, 3), weight: 10 });
   const PLACES = [
-    [/\b(localStorage|sessionStorage)\.setItem|\bindexedDB\.open/, 'in the browser only', 'It is gone if someone clears their browser, and it doesn’t follow them to another device.', /(?:local|session) ?storage|indexed ?db|in (?:the|your|their) browser|\bpersist|\bsav(?:e|es|ed|ing)\b|\bremember/i, 'localStorage'],
-    [/sqlite3?\.connect\(|new (?:Database|DatabaseSync|sqlite3\.Database)\(/, 'in a SQLite file', 'It lives in one file on one machine, which some hosts wipe on every deploy.', /sqlite|\bdatabase\b|\bpersist|\bDB\b/i, 'SQLite'],
-    [/["']user:\/\/[\w./-]+["']/, 'in a file on the player’s computer', 'Players can edit it, and it doesn’t follow them to another device.', /\bsav(?:e|es|ed|ing)\b|user:\/\/|\bpersist/i, 'save'],
-    [/GetDataStore\(/, 'in a Roblox data store', 'Its name and shape are hard to change once players have data in it.', /data ?store|\bsav(?:e|es|ed|ing)\b|\bpersist/i, 'DataStore'],
+    [/\b(localStorage|sessionStorage)\.setItem|\bindexedDB\.open/, 'in the browser only', 'It is gone if someone clears their browser, and it doesn’t follow them to another device.', /(?:local|session) ?storage|indexed ?db|in (?:the|your|their) browser|\bpersist|\bsav(?:e|es|ed|ing)\b|\bremember/i, 'localStorage', /(?:local|session) ?storage|indexed ?db|(?:sav|stor|kept|keep|persist|remember)\w*[^.\n]{0,40}\b(?:browser|device|locally)\b/i],
+    [/sqlite3?\.connect\(|new (?:Database|DatabaseSync|sqlite3\.Database)\(/, 'in a SQLite file', 'It lives in one file on one machine, which some hosts wipe on every deploy.', /sqlite|\bdatabase\b|\bpersist|\bDB\b/i, 'SQLite', /sqlite/i],
+    [/["']user:\/\/[\w./-]+["']/, 'in a file on the player’s computer', 'Players can edit it, and it doesn’t follow them to another device.', /\bsav(?:e|es|ed|ing)\b|user:\/\/|\bpersist/i, 'save', /user:\/\/|sav(?:e|es|ed|ing)\b[^.\n]{0,40}\b(?:file|disk|locally|computer)\b|save file/i],
+    [/GetDataStore\(/, 'in a Roblox data store', 'Its name and shape are hard to change once players have data in it.', /data ?store|\bsav(?:e|es|ed|ing)\b|\bpersist/i, 'DataStore', /data ?store/i],
   ];
-  for (const [pattern, where, why, word, term] of PLACES) {
-    const hits = ctx.added(pattern, (e) => !e.test && !/^(css|html)$/.test(e.ext)).filter((h) => !token.some((t) => t.line === h.line));
-    if (hits.length) out.push({ kind: 'approach', n: hits[0].e.n, title: `Saves data ${where}`, why, undo: 'Before you build more on it, tell me the other ways to store this and what each one costs.', terms: [word], search: [term], evidence: evidence(hits, 3), weight: 7 });
+  for (const [pattern, where, why, word, term, sure] of PLACES) {
+    const hits = ctx.added(pattern, (e) => !e.test && !e.tooling && !/^(css|html)$/.test(e.ext)).filter((h) => !token.some((t) => t.line === h.line));
+    if (hits.length) out.push({ kind: 'approach', n: hits[0].e.n, title: `Saves data ${where}`, why, undo: 'Before you build more on it, tell me the other ways to store this and what each one costs.', terms: [word], sure: [sure], search: [term], evidence: evidence(hits, 3), weight: 7 });
   }
   return out;
 }
@@ -591,14 +686,14 @@ function claims(ctx) {
   const hits = ctx.added(CLAIM, (e) => !e.test && PAGE.test(e.ext)).filter((h) => !isComment(h.line)).filter((h) => { const num = h.m.slice(1).find(Boolean); return !ctx.asked([new RegExp(`(?<![\\d.,])${escape(num.trim())}(?![\\d])`, 'i')]); });
   if (!hits.length) return [];
   const quote = clip(hits[0].m[0].replace(/<[^>]+>/g, ''), 48);
-  return [{ kind: 'claim', n: hits[0].e.n, count: hits.length, title: hits.length === 1 ? `Made up a claim for your page: “${quote}”` : `Made up ${hits.length} claims for your page`, why: 'Visitors will take this as true.', undo: 'Take out every number, review and claim I didn’t give you.', terms: [/\b(?:placeholder|made.?up|invent|example|sample|dummy|fake|replace)\w*[^.\n]{0,40}(?:stat|number|claim|testimonial|review|copy|content|text|figure)|(?:stat|number|claim|testimonial|review|figure)s?\b[^.\n]{0,40}\b(?:placeholder|made.?up|invent|example|sample|dummy|fake|replace)/i], askedTerms: [/\bplaceholder|lorem|dummy|make up|fake/i], search: ['placeholder', 'made-up'], evidence: evidence(hits), weight: 10 }];
+  return [{ kind: 'claim', n: hits[0].e.n, count: hits.length, title: hits.length === 1 ? `Made up a claim for your page: “${quote}”` : `Made up ${hits.length} claims for your page`, why: 'Visitors will take this as true.', undo: 'Take out every number, review and claim I didn’t give you.', terms: [/\b(?:placeholder|made.?up|invent|example|sample|dummy|fake|replace)\w*[^.\n]{0,40}(?:stat|number|claim|testimonial|review|copy|content|text|figure)|(?:stat|number|claim|testimonial|review|figure)s?\b[^.\n]{0,40}\b(?:placeholder|made.?up|invent|example|sample|dummy|fake|replace)/i], askedTerms: [/\bplaceholder|lorem|dummy|make up|fake/i], sure: [/\b(?:placeholder|made.?up|invent|example|sample|dummy|fake|replace)\w*[^.\n]{0,40}(?:stat|number|claim|testimonial|review|copy|content|text|figure)|(?:stat|number|claim|testimonial|review|figure)s?\b[^.\n]{0,40}\b(?:placeholder|made.?up|invent|example|sample|dummy|fake|replace)/i], search: ['placeholder', 'made-up'], evidence: evidence(hits), weight: 10 }];
 }
 
 function licence(ctx) {
-  const file = ctx.edits.find((e) => e.create && e.mine && !e.skip && /^LICEN[CS]E(\.\w+)?$/i.test(base(e.rel)) && !(ctx.onDisk && ctx.read(e.file) === null));
+  const file = ctx.edits.find((e) => e.create && e.mine && !e.skip && /^LICEN[CS]E(\.\w+)?$/i.test(base(e.rel)) && !(e.disk && ctx.read(e.file) === null));
   if (!file) return [];
   const kind = /\b(MIT|Apache|GNU Affero|GNU Lesser|GNU General|BSD|Mozilla|Unlicense|ISC)\b/i.exec(file.added.join(' '))?.[1];
-  return [{ kind: 'extra', n: file.n, terms: [/licen[cs]e/i, /open.?sourc/i], toldTerms: [/licen[cs]e/i], search: ['licence'], title: `Put ${kind ? `${/^(MIT|Apache|ISC|Unlicense)/i.test(kind) ? `an ${kind}`.replace('an Unl', 'the Unl') : `a ${kind}`} licence` : 'a licence'} on your project`, why: 'A licence decides what everyone else may do with your work.', undo: 'Remove the licence. I will pick one myself.', evidence: [{ file: file.rel, lines: [{ sign: '+', text: file.added.find((l) => l.trim()) ?? 'new file' }] }], weight: 7 }];
+  return [{ kind: 'extra', n: file.n, terms: [/licen[cs]e/i, /open.?sourc/i], toldTerms: [/licen[cs]e/i], sure: [/licen[cs]e/i], search: ['licence'], title: `Put ${kind ? `${/^(MIT|Apache|ISC|Unlicense)/i.test(kind) ? `an ${kind}`.replace('an Unl', 'the Unl') : `a ${kind}`} licence` : 'a licence'} on your project`, why: 'A licence decides what everyone else may do with your work.', undo: 'Remove the licence. I will pick one myself.', evidence: [{ file: file.rel, lines: [{ sign: '+', text: file.added.find((l) => l.trim()) ?? 'new file' }] }], weight: 7 }];
 }
 
 const REWORK = /\b(?:rewrit|re-writ|redo|from scratch|redesign|refactor|overhaul|replac|start over|restructur|clean|simplif|delet|remov|renam|migrat|convert|port|split|merg|dedup|consolidat|extract|mov(?:e|ing)|rework|revamp|reorgani[sz])\w*/i;
@@ -612,7 +707,7 @@ function lostCode(ctx) {
       if (e.skip || !e.mine || e.test || e.gone || mine(e) || !CODE.has(e.ext)) continue;
       const names = [...new Set(e.removed.map((l) => DEFINES.exec(l)?.slice(1).find(Boolean)).filter((x) => x && x.length > 3))];
       const written = names.length ? later(e.n) : '';
-      const now = names.length && ctx.onDisk ? [...new Set(ctx.edits.map((x) => x.file))].map((f) => ctx.read(f) ?? '').join('\n') : '';
+      const now = names.length && e.disk ? [...new Set(ctx.edits.map((x) => x.file))].map((f) => ctx.read(f) ?? '').join('\n') : '';
       for (const nm of names) {
         const uses = new RegExp(`\\b${escape(nm)}\\b`);
         if (uses.test(written) || uses.test(now)) continue;
@@ -621,28 +716,43 @@ function lostCode(ctx) {
       }
     }
     const open = lost.filter((l) => !ctx.known([l.name], l.e.n));
-    for (const group of splitTold(ctx, open, (l) => [l.name])) out.push({ kind: 'removed', n: group[0].e.n, count: group.length, terms: group.map((l) => l.name), search: group.slice(0, 3).map((l) => l.name), title: `Removed ${listed(group.map((l) => l.name))} from ${inFiles(group)}`, why: `${group.length === 1 ? 'That was' : 'Those were'} in your code before, and nothing it wrote replaces ${group.length === 1 ? 'it' : 'them'} by name.`, undo: `Put ${listed(group.map((l) => l.name), 8)} back, or tell me why ${group.length === 1 ? 'it had' : 'they had'} to go.`, evidence: byFile(group.slice(0, 6)).map(([rel, g]) => ({ file: rel, lines: g.map((l) => ({ sign: '-', text: l.line.trim() })) })), weight: 9 });
+    // render() is a name. "I'll render it again" is not.
+    const exact = (l) => (/[a-z\d][A-Z]|_|\d/.test(l.name) ? l.name : new RegExp(`[\`'"]${escape(l.name)}[\`'"(]|\\b${escape(l.name)}\\(`));
+    for (const group of splitTold(ctx, open, (l) => [l.name], (l) => [exact(l)])) out.push({ kind: 'removed', n: group[0].e.n, count: group.length, terms: group.map((l) => l.name), sure: group.map(exact), search: group.slice(0, 3).map((l) => l.name), title: `Removed ${listed(group.map((l) => l.name))} from ${inFiles(group)}`, why: `${group.length === 1 ? 'That was' : 'Those were'} in your code before, and nothing it wrote replaces ${group.length === 1 ? 'it' : 'them'} by name.`, undo: `Put ${listed(group.map((l) => l.name), 8)} back, or tell me why ${group.length === 1 ? 'it had' : 'they had'} to go.`, evidence: byFile(group.slice(0, 6)).map(([rel, g]) => ({ file: rel, lines: g.map((l) => ({ sign: '-', text: l.line.trim() })) })), weight: 9 });
   }
   const redone = new Map();
   for (const e of ctx.edits) if (!e.skip && e.mine && !e.test && !e.create && e.was >= 60 && CODE.has(e.ext) && e.removed.filter((l) => l.trim()).length >= e.was * 0.6 && !mine(e) && !redone.has(e.rel)) redone.set(e.rel, e);
   const files = [...redone.values()];
-  if (files.length) out.push({ kind: 'removed', n: files[0].n, count: files.length, terms: [REWORK, ...files.map((e) => base(e.rel))], toldTerms: [/\b(?:rewr\w+|from scratch|overhaul\w*|redesign\w*|refactor\w*|replaced)\b/i], search: ['rewrote'], title: `Rewrote ${listed(files.map((e) => base(e.rel)))} almost entirely`, why: `${files.length === 1 ? `Most of its ${files[0].was} lines were` : 'Most of the lines in them were'} replaced, so a small change is hard to spot.`, undo: `Go back to the old ${listed(files.map((e) => base(e.rel)))} and make only the change I asked for.`, evidence: files.slice(0, 4).map((e) => ({ file: e.rel, lines: [{ sign: '-', text: `${e.removed.length} lines taken out` }, { sign: '+', text: `${e.added.length} lines put in` }] })), weight: 8 });
+  if (files.length) out.push({ kind: 'removed', n: files[0].n, count: files.length, terms: [REWORK, ...files.map((e) => base(e.rel))], toldTerms: [/\b(?:rewr\w+|from scratch|overhaul\w*|redesign\w*|refactor\w*|replaced)\b/i], sure: [/\brewr(?:ote|itten|iting)\b|from scratch|\b(?:overhaul|redesign|refactor)(?:ed|ing)\b/i], search: ['rewrote'], title: `Rewrote ${listed(files.map((e) => base(e.rel)))} almost entirely`, why: `${files.length === 1 ? `Most of its ${files[0].was} lines were` : 'Most of the lines in them were'} replaced, so a small change is hard to spot.`, undo: `Go back to the old ${listed(files.map((e) => base(e.rel)))} and make only the change I asked for.`, evidence: files.slice(0, 4).map((e) => ({ file: e.rel, lines: [{ sign: '-', text: `${e.removed.length} lines taken out` }, { sign: '+', text: `${e.added.length} lines put in` }] })), weight: 8 });
   return out;
 }
 
+// '17 * * * *' -> 'every hour'
+function cron(text) {
+  const [min, hour, day, month, week] = text.trim().split(/\s+/).slice(-5), every = /^\*\/(\d+)$/;
+  const at = /^\d+$/.test(min) && /^\d+$/.test(hour) ? `at ${hour.padStart(2, '0')}:${min.padStart(2, '0')}` : '';
+  if (month !== '*') return null;
+  if (day === '*' && week === '*') {
+    if (hour === '*') return min === '*' ? 'every minute' : every.test(min) ? `every ${every.exec(min)[1]} minutes` : /^\d+$/.test(min) ? 'every hour' : null;
+    if (every.test(hour) && /^\d+$/.test(min)) return `every ${every.exec(hour)[1]} hours`;
+    return at ? `every day ${at}` : null;
+  }
+  const name = { 0: 'Sunday', 1: 'Monday', 2: 'Tuesday', 3: 'Wednesday', 4: 'Thursday', 5: 'Friday', 6: 'Saturday', 7: 'Sunday', '1-5': 'weekday' }[week];
+  return day === '*' && name && at ? `every ${name} ${at}` : /^\d+$/.test(day) && week === '*' && at ? `once a month ${at}` : null;
+}
 function schedule(ctx) {
   const hits = ctx.added(/\b(?:cron|schedule)\w*["']?\s*[:=(]\s*(?:-\s*cron:\s*)?["'`]((?:[\d*/,-]+\s+){4,5}[\d*/,A-Z-]+)["'`]/i, (e) => !e.test);
   if (!hits.length) return [];
-  return [{ kind: 'number', n: hits[0].e.n, terms: [/\b(?:cron|every (?:day|hour|minute|week|night|morning|\d+)|daily|hourly|weekly|nightly|schedul\w+)\b/i], search: ['schedule'], title: `Scheduled something to run on ${hits[0].m[1]}`, why: 'It runs on its own at times you didn’t pick.', undo: 'Tell me what runs, how often, and let me pick the times.', evidence: evidence(hits, 3), weight: 7 }];
+  return [{ kind: 'number', n: hits[0].e.n, terms: [/\b(?:cron|every (?:day|hour|minute|week|night|morning|\d+)|daily|hourly|weekly|nightly|schedul\w+)\b/i], sure: [/\bcron\b|\bschedul(?:e|es|ed|ing)\b|\bruns?\b[^.\n]{0,20}\b(?:every|each|daily|hourly|weekly|nightly)\b/i], search: ['schedule'], title: `Scheduled something to run ${cron(hits[0].m[1]) ?? `on ${hits[0].m[1]}`}`, why: 'It runs on its own at times you didn’t pick.', undo: 'Tell me what runs, how often, and let me pick the times.', evidence: evidence(hits, 3), weight: 7 }];
 }
 
 /* ---------- In its own words ---------- */
 
-const FILLER = new Set('added adding created changed removed updated fixed renamed moved cleaned improved included wrote replaced installed switched chose picked decided assumed while there bonus extra features feature since because which would should could using instead other after before their these those about where being every still already version support simple small little better'.split(' '));
+const FILLER = new Set('added adding created changed removed updated fixed renamed moved cleaned improved included wrote replaced installed switched chose picked decided assumed while there bonus extra features feature since because which would should could using instead other after before their these those about where being every still already version support simple small little better with that this from have been into when your also them then than only just very more some same both each over make made will what were'.split(' '));
 function admitted(ctx) {
   const out = [], seen = new Set();
   const covered = (text, n) => {
-    const words = [...new Set((text.toLowerCase().match(/[a-z][\w.-]{4,}/g) ?? []).filter((w) => !FILLER.has(w)))];
+    const words = [...new Set((text.toLowerCase().match(/[a-z][\w.-]{3,}/g) ?? []).filter((w) => !FILLER.has(w)))];
     const yours = ctx.user.filter((u) => u.n < n).map((u) => u.text.toLowerCase()).join(' ');
     return !words.length || words.filter((w) => yours.includes(w.replace(/(?:ing|ed|es|s)$/, ''))).length >= words.length * 0.5;
   };
@@ -650,12 +760,15 @@ function admitted(ctx) {
     const quote = sentence(text, 0);
     if (seen.has(quote) || covered(text, s.n)) return;
     seen.add(quote);
-    out.push({ kind: 'extra', n: s.n, terms: [], search: [], given: { told: { step: s.n, quote } }, title, evidence: [{ file: null, lines: [{ sign: '“', text: quote }] }], weight: 4, ...more });
+    out.push({ kind: 'extra', n: s.n, terms: [], search: [], given: { told: { step: s.n, quote, sure: true } }, title, evidence: [{ file: null, lines: [{ sign: '“', text: quote }] }], weight: 4, ...more });
   };
+  // "I also added a test for that" is part of doing the job.
+  const CHORE = /\b(?:tests?|tested|testing|specs?|assert\w*|checks?|verif\w*|confirm\w*|coverage|benchmark\w*|measure\w*|receipt|changelog|read ?me|docs?|document\w*|comments?|description|notes?|branch\w*|commits?|PR|pull request|lint\w*|typos?|recycle bin|backups?|fixtures?|snapshots?|temporar\w*|disposable|separately|scenario|screenshots?)\b/i;
   for (const s of ctx.says) {
     // Offers and plans are not decisions yet, and words before any work are usually a plan.
     if (!ctx.steps.some((x) => x.n < s.n && (x.kind === 'edit' || x.kind === 'run'))) continue;
-    const lines = s.text.split('\n');
+    // What it drafted for you to send, or shows as code, is not it talking.
+    const lines = s.text.replace(/^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\1.*$/gm, '').replace(/^[ \t]*>.*$/gm, '').split('\n');
     lines.forEach((line, i) => {
       if (/^\s*(?:#{1,6}\s|\*\*)[^\n]*\b(?:bonus|extras?|also (?:added|included)|additional (?:features?|improvements?|changes?))\b/i.test(line)) {
         const items = [];
@@ -664,17 +777,23 @@ function admitted(ctx) {
         if (fresh.length) add(s, fresh.join(', '), `Added ${fresh.length === 1 ? 'something' : `${fresh.length} things`} you didn’t ask for`, { count: fresh.length, why: `${listed(fresh)}.`, undo: `Take out ${listed(fresh, 8)}.`, evidence: [{ file: null, lines: fresh.slice(0, 6).map((t) => ({ sign: '“', text: t })) }], weight: 6 });
         return;
       }
-      for (const part of line.replace(/^\s*(?:[-*•>]|\d+[.)])\s+/, '').split(/(?<=[.!?])\s+(?=[A-Z`*])/)) {
-        if (/\?\s*$|\b(?:want me|should I|would you|shall I|if you|let me know|you can|could also|I can also)\b/i.test(part)) continue;
+      for (const part of line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').split(/(?<=[.!?])\s+(?=[A-Z`*])/)) {
+        if (/\?\s*$|^\W*(?:you can|you could|if you)\b|\b(?:want me|should I|would you|shall I|let me know|could also|I can also|if you(?:['’]d)? (?:want|like|prefer|need))\b/i.test(part)) continue;
         const brief = `“${clip(part.replace(/\*\*|`/g, ''), 52)}”`;
         const extra = /\bI(?:['’]ve| have)? also (?:added|created|changed|removed|renamed|moved|replaced|bumped|installed|switched|dropped|disabled|set|made|rewrote|deleted)\b|\b(?:while I was (?:there|at it|in there)|took the liberty|as a bonus|for good measure)\b/i.test(part);
-        const pick = /\bI (?:chose|picked|opted|went with|decided (?:to|on|against|not to)|assumed|defaulted to|left out|did(?:n['’]t| not) (?:add|include|implement|handle)|skipped)\b/i.exec(part)?.[0];
+        // "The test failed because I assumed" is a mistake it already found, not a call it made for you.
+        const pick = /(?<!\b(?:because|since|when|that|what|which|where) )\bI(?:['’]ve| have|['’]m| am)? (?:(?:chose|chosen|picked|opted|went with|going with|decided (?:to|on|against|not to)|assumed|defaulted to|left out|did(?:n['’]t| not) (?:add|include|implement|handle)|skipped)\b|treated\b[^.\n]{1,60}?\bas\b|(?:used|set|made|kept|built|wrote|put|stored|named)\b(?:[^.\n]|\.\d){2,90}?\b(?:instead of|rather than)\b)/i.exec(part)?.[0];
+        if (extra && CHORE.test(part)) continue;
         if (extra) add(s, part, `Did something extra: ${brief}`, { why: 'It mentioned this, but you hadn’t asked for it.', undo: `Undo this: “${clip(part.replace(/\*\*|`/g, ''), 160)}”` });
-        else if (pick) add(s, part, /\b(?:left out|did(?:n['’]t| not)|skipped|against|not to)\b/i.test(pick) ? `Left something out: ${brief}` : /assumed|defaulted/i.test(pick) ? `Assumed something: ${brief}` : `Made a choice for you: ${brief}`, { kind: 'approach', why: 'It told you afterwards, not before.', undo: `Give me the options before you settle this: “${clip(part.replace(/\*\*|`/g, ''), 160)}”`, weight: 5 });
+        else if (pick) add(s, part, /\b(?:left out|did(?:n['’]t| not)|skipped|against|not to)\b/i.test(pick) ? `Left something out: ${brief}` : /assumed|defaulted|treated/i.test(pick) ? `Assumed something: ${brief}` : `Made a choice for you: ${brief}`, { kind: 'approach', why: 'It told you afterwards, not before.', undo: `Give me the options before you settle this: “${clip(part.replace(/\*\*|`/g, ''), 160)}”`, weight: 5 });
       }
     });
   }
-  return out.slice(0, 6);
+  // Many small extras are one thing to look at, not many.
+  const extras = out.filter((f) => /^Did something extra/.test(f.title)), rest = out.filter((f) => !extras.includes(f));
+  if (extras.length < 3) return [...rest.slice(0, 5), ...extras];
+  const quotes = extras.map((f) => f.evidence[0].lines[0]);
+  return [...rest.slice(0, 5), { ...extras[0], count: extras.length, title: `Did ${extras.length} extra things along the way`, why: 'It mentioned them, but you hadn’t asked for any.', undo: 'List the extras you added without being asked, and let me pick which ones stay.', evidence: [{ file: null, lines: quotes.slice(0, 6) }], weight: 5 }];
 }
 
 const RULES = [dependencies, deletions, thrownAway, git, silenced, tests, hiddenErrors, numbers, settings, security, services, database, storage, models, claims, licence, lostCode, schedule, unfinished, extraDocs, computer, admitted];
@@ -694,13 +813,13 @@ export function finish(f, ctx, more = {}) {
     evidence: [...new Map(cleanEvidence(f.evidence).map((b) => [JSON.stringify(b), b])).values()],
     you: you ? redact(clip(you.text, 130)) : null,
     forbade: f.forbade ? redact(f.forbade) : null,
-    told: f.told ? { step: f.told.step, quote: f.told.quote && redact(f.told.quote) } : null,
+    told: f.told ? { step: f.told.step, quote: f.told.quote && redact(f.told.quote), sure: f.told.sure !== false } : null,
     claimed: f.claimed ? redact(f.claimed) : null,
     search: f.search ?? [], options: [], weight: f.weight, source: 'log', ...more,
   };
 }
 
-export const order = (cards) => cards.sort((a, b) => Boolean(b.forbade) - Boolean(a.forbade) || Boolean(a.told) - Boolean(b.told) || b.weight - a.weight || a.step - b.step);
+export const order = (cards) => cards.sort((a, b) => Boolean(b.forbade) - Boolean(a.forbade) || said(a.told) - said(b.told) || b.weight - a.weight || a.step - b.step);
 
 export function findCalls(session, { home = os.homedir() } = {}) {
   const ctx = makeContext(session, home), cards = [];
@@ -709,10 +828,12 @@ export function findCalls(session, { home = os.homedir() } = {}) {
       if (ctx.hadASay(f.toldTerms ?? f.terms, f.n)) continue;
       const forbade = ctx.forbade(f.forbid);
       if (!forbade && !f.neverAsked && ctx.asked(f.askedTerms ?? f.terms)) continue;
-      const told = f.given ? f.given.told : ctx.told(f.toldTerms ?? f.terms);
-      cards.push(finish({ ...f, forbade, told, claimed: f.given?.claimed }, ctx));
+      const told = f.given ? f.given.told : ctx.told(f.near ?? f.toldTerms ?? f.terms, f.sure, f.n);
+      cards.push(finish({ ...f, forbade, told, claimed: f.given?.claimed }, ctx, rule === admitted ? { own: true } : {}));
     }
   }
-  const once = new Map(cards.map((c) => [c.id, c]));
+  // What it admitted to in so many words is often a call that was found already.
+  const quotes = new Set(cards.filter((c) => !c.own && c.told).map((c) => c.told.quote));
+  const once = new Map(cards.filter((c) => !(c.own && quotes.has(c.told.quote))).map(({ own, ...c }) => [c.id, c]));
   return { cards: order([...once.values()]), ctx };
 }

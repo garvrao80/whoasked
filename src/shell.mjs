@@ -64,10 +64,12 @@ function names(words, { short = /$^/ } = {}) {
   }
   return out;
 }
+const valueOf = (words, flag) => { for (let i = 0; i < words.length; i++) { if (flag.test(words[i])) return words[i + 1]; const m = /^(--?[\w-]+)=(.+)$/.exec(words[i]); if (m && flag.test(m[1])) return m[2]; } };
 const npmName = (w) => /^(?:github:)?(@[\w.-]+\/[\w.-]+|[\w][\w.-]*(?:\/[\w.-]+)?)(?:@.*)?$/.exec(w)?.[1];
 const pipName = (w) => /^([A-Za-z][\w.-]*)(?:\[.*\])?(?:[=<>~!].*)?$/.exec(w)?.[1];
 
-// { did: 'add' | 'remove', names, machine } or null. machine: it changes the computer, not the project.
+// { did: 'add' | 'remove', names, machine, into } or null. machine: it changes the computer, not the project. into: a folder or an
+// environment named in the command, when that is where the packages go.
 export function packages(raw) {
   const words = withoutRedirects(raw), cmd = name(words), rest = words.slice(1);
   const found = (did, list, more = {}) => {
@@ -78,12 +80,15 @@ export function packages(raw) {
     if (/^(run|exec|create|init|dlx|x|test|start|config|cache|view|info|why|ls|list|audit|publish)$/.test(plain(rest)[0] ?? '')) return null;
     const at = rest.findIndex((w) => /^(i|install|add|in|uninstall|un|remove|rm|r)$/.test(w));
     if (at < 0) return null;
+    if (rest.includes('--no-save')) return null;
     const dev = rest.some((w) => /^(-D|--save-dev|--dev|-d)$/.test(w));
     const machine = rest.some((w) => /^(-g|--global)$/.test(w)) || rest[0] === 'global';
     const list = names(rest.slice(at + 1)).filter((w) => !/^[./~]|^file:|:\/\//.test(w)).map(npmName);
-    return found(/^(i|install|add|in)$/.test(rest[at]) ? 'add' : 'remove', list, { dev, machine, node: true });
+    return found(/^(i|install|add|in)$/.test(rest[at]) ? 'add' : 'remove', list, { dev, machine, node: true, into: valueOf(rest, /^(--prefix|--dir|--cwd|-C)$/) });
   }
   const py = /^(python|python3|py)$/.test(cmd) && rest[0] === '-m' ? rest.slice(1) : /^pip3?$/.test(cmd) ? words : cmd === 'uv' ? rest : null;
+  // work/venv/Scripts/python.exe -m pip install: it goes into that environment.
+  const env = /[\\/]/.test(words[0]) && !/^(?:(?:\/usr(?:\/local)?|\/opt\/homebrew)?\/bin\/|[A-Za-z]:[\\/](?:Python\d*|Program Files[^\\/]*[\\/]Python\w*)[\\/])/i.test(words[0]) ? words[0] : undefined;
   if (py) {
     const verb = /^pip3?$/.test(py[0]) ? py[1] : cmd === 'uv' ? py[0] : '';
     const args = py.slice(/^pip3?$/.test(py[0]) ? 2 : 1);
@@ -93,7 +98,7 @@ export function packages(raw) {
         if (/^(-r|--requirement|-e|--editable|-c|--constraint|-t|--target)$/.test(args[i]) || TAKES_VALUE.test(args[i])) { i++; continue; }
         if (!args[i].startsWith('-') && !/^[./~]|:\/\/|[\\/]/.test(args[i])) list.push(pipName(args[i]));
       }
-      return found(/^(install|add)$/.test(verb) ? 'add' : 'remove', list);
+      return found(/^(install|add)$/.test(verb) ? 'add' : 'remove', list, { into: valueOf(args, /^(-t|--target|--prefix|--root|--python|-p)$/) ?? env });
     }
     return null;
   }
@@ -122,6 +127,26 @@ export function scaffold(words) {
   return null;
 }
 
+/* ---------- Repos ---------- */
+
+const REPO_VALUE = /^(--depth|-b|-B|--branch|-o|--origin|-c|--config|--reference|--separate-git-dir|-j|--jobs|--filter|--reason|--initial-branch|--template|-u|--upstream-remote-name)$/;
+// What a git command says about where a repo is: { dir, how } or null. how: 'copy' for a clone or a worktree, 'new' for git init,
+// 'used' for anything that only works inside one.
+export function repo(words) {
+  const cmd = name(words);
+  if (cmd !== 'git' && !(cmd === 'gh' && words[1] === 'repo' && words[2] === 'clone')) return null;
+  const rest = words.slice(cmd === 'gh' ? 2 : 1);
+  let at = '.';
+  while (rest[0]?.startsWith('-')) { if (rest[0] === '-C') at = rest[1] ?? '.'; rest.splice(0, /^-[Cc]$/.test(rest[0]) ? 2 : 1); }
+  const [sub, ...args] = rest, given = [];
+  for (let i = 0; i < args.length; i++) { if (REPO_VALUE.test(args[i])) i++; else if (args[i] === '--') break; else if (!args[i].startsWith('-') && !isRedirect(args[i])) given.push(args[i]); }
+  const put = (dir, how = 'copy') => (dir && !/[$%*]/.test(dir) ? { dir: at === '.' || /^(?:[A-Za-z]:)?[\\/]/.test(dir) ? dir : `${at}/${dir}`, how } : null);
+  if (sub === 'clone') return put(given[1] ?? given[0]?.replace(/[\\/]+$/, '').replace(/^.*[\\/:]|\.git$/g, ''));
+  if (sub === 'worktree') return given[0] === 'add' ? put(given[1]) : null;
+  if (sub === 'init') return put(given[0] ?? '.', 'new');
+  return /^(add|commit|status|diff|log|show|checkout|switch|branch|push|pull|fetch|merge|rebase|restore|reset|stash|rm|mv|tag|cherry-pick|apply|ls-files|blame)$/.test(sub ?? '') && !/[$%*]/.test(at) ? { dir: at, how: 'used' } : null;
+}
+
 /* ---------- Files ---------- */
 
 export function removed(raw) {
@@ -135,7 +160,8 @@ export function removed(raw) {
       if (/^-(erroraction|ea|include|exclude|filter)$/i.test(words[i])) { i++; continue; }
       if (!words[i].startsWith('-')) out.push(...words[i].split(',').filter(Boolean));
     }
-    return out;
+    // Remove-Item also clears variables and registry keys: Env:DEBUG, HKCU:\\Software\\Thing.
+    return out.filter((f) => !/^[A-Za-z]{2,}:/.test(f));
   }
   if (cmd === 'find' && words.includes('-delete')) return [words[words.indexOf('-name') + 1] ?? words[1]].filter(Boolean);
   return [];

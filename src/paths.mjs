@@ -40,8 +40,17 @@ export function projectRoot(cwd, home) {
   }
 }
 
-export const isTemp = (f) => /^(?:\/private)?\/(?:tmp|var\/tmp|var\/folders)\/|\/AppData\/Local\/Temp\/|\/scratchpad\//i.test(slash(f));
-export const isGenerated = (f) => /(?:^|\/)(?:node_modules|dist|build|out|\.next|\.nuxt|\.turbo|\.cache|\.parcel-cache|\.svelte-kit|\.output|coverage|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.venv|venv|target|\.godot|\.import|\.gradle|vendor|tmp|temp|logs)(?:\/|$)|\.(?:log|tmp|bak|orig|pyc|tsbuildinfo|map|snap)$|\.min\.\w+$|\.egg-info(?:\/|$)|(?:^|\/)(?:\.tox|\.eggs|htmlcov)(?:\/|$)|(?:^|\/)\.DS_Store$/i.test(slash(f));
+export const isTemp = (f) => /^(?:\/private)?\/(?:tmp|var\/tmp|var\/folders)(?:\/|$)|\/AppData\/Local\/Temp(?:\/|$)|\/scratchpad(?:\/|$)|(?:^|\/)(?:\$env:TE?MP|%TE?MP%|\$\{?TMPDIR\}?)(?:\/|$)/i.test(slash(f));
+// Codex's app gives a chat without a project a dated folder of its own: ~/Documents/Codex/2026-12-24/fix-my-game. What is loose in
+// there is scratch work and hand-ins. The projects are the repos it clones into it, or works on elsewhere.
+export const isChatFolder = (dir) => /\/Codex\/\d{4}-\d\d-\d\d\/[^/]+\/?$/.test(slash(dir));
+// A second copy of your project that the app made to work in.
+export const worktree = (f) => /^(.*?\/\.(?:codex\/worktrees\/[^/]+\/[^/]+|claude\/worktrees\/[^/]+))\//.exec(slash(f))?.[1] ?? null;
+export const isGenerated = (f) => /(?:^|\/)(?:node_modules|dist|build|out|\.next|\.nuxt|\.turbo|\.cache|\.parcel-cache|\.svelte-kit|\.output|coverage|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.venv|venv|target|\.godot|\.import|\.gradle|vendor|tmp|temp|logs)(?:\/|$)|\.(?:log|tmp|bak|orig|pyc|tsbuildinfo|map|snap|snap\.new|exe|dll|pdb|o|obj|class|pid|swp)$|\.min\.\w+$|\.egg-info(?:\/|$)|(?:^|\/)(?:\.tox|\.eggs|htmlcov)(?:\/|$)|(?:^|\/)\.DS_Store$/i.test(slash(f));
 export const isAgentFile = (f) => /(?:^|\/)\.(?:claude|codex|cursor|agents|gemini|whoasked)(?:\/|$)/.test(slash(f));
 export const isTestFile = (f) => /(?:^|\/)(?:tests?|__tests__|specs?|e2e|cypress)\/|\.(?:test|spec)\.\w+$|(?:^|\/)test_\w+\.py$|_(?:test|spec)\.\w+$/i.test(slash(f));
+// Lock files are written by a tool, whoever ran it.
+export const isLockfile = (f) => /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|poetry\.lock|uv\.lock|Pipfile\.lock|Cargo\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/i.test(slash(f));
 export const extension = (f) => /\.(\w+)$/.exec(base(f))?.[1]?.toLowerCase() ?? '';
+// Scripts for the people working on the project. Nobody who uses it ever meets a number in here. In a game, scripts/ is the game.
+export const isTooling = (f) => !/^(?:gd|cs|luau?)$/.test(extension(f)) && /(?:^|\/)(?:scripts?|bench\w*|examples?|\.github|\.circleci|ci|e2e|fixtures?|playground|notebooks?)\/|(?:^|[/_.-])(?:bench(?:mark)?s?|smoke|repro)(?:[-_.][^/]*)?\.\w+$/i.test(slash(f));

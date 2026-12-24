@@ -105,13 +105,13 @@ export function check(session, decisions, ctx) {
     if (!at) { dropped++; continue; }
     const says = d.told ? found(session, d.told, ['say']) : null;
     const quote = short(String(d.evidence.quote).replace(/^\s*[+-]\s?/, ''), 240);
-    const root = ctx.root, file = at.kind === 'edit' ? (inside(root, at.file) ? relative(root, at.file) : slash(at.file)) : null;
+    const file = at.kind === 'edit' ? ctx.edits.find((e) => e.n === at.n)?.rel ?? slash(at.file) : null;
     const sign = at.kind === 'run' ? '$' : at.kind === 'edit' ? (at.removed.some((l) => loose(l).includes(loose(quote))) && !at.added.some((l) => loose(l).includes(loose(quote))) ? '-' : '+') : '“';
     cards.push(finish({
       kind, n: at.n, title: short(d.title, 90), why: short(d.why, 180), undo: short(d.undo || `Undo this: ${d.title}`, 240),
       evidence: [{ file, lines: [{ sign, text: quote }] }], search: [], weight: Math.max(10.5 - rank * 0.7, 4),
       // It said the agent mentioned this but the words aren't in the log: don't claim it was kept quiet.
-      told: d.told ? { step: says?.n ?? null, quote: says ? short(d.told.quote, 200) : null } : null,
+      told: d.told ? { step: says?.n ?? null, quote: says ? short(d.told.quote, 200) : null, sure: Boolean(says) } : null,
     }, ctx, { source: 'ai', options: (Array.isArray(d.options) ? d.options : []).slice(0, 3).map((o) => redact(short(o, 90))).filter(Boolean) }));
   }
   return { cards: [...new Map(cards.map((c) => [c.id, c])).values()], dropped };

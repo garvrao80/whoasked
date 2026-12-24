@@ -184,7 +184,7 @@ test('choices that shape the product', () => {
   assert.deepEqual(titles([ask, wrote('a.js', "await fetch('https://api.open-meteo.com/v1/forecast')")]), ['Connects to api.open-meteo.com']);
   assert.deepEqual(titles([ask, wrote('LICENSE', 'MIT License')]), ['Put an MIT licence on your project']);
   assert.deepEqual(titles([ask, wrote('SUMMARY.md', '# What I did')]), ['Wrote SUMMARY.md']);
-  assert.deepEqual(titles([ask, wrote('.github/workflows/x.yml', "schedule:\n  - cron: '0 3 * * *'")]), ['Scheduled something to run on 0 3 * * *']);
+  assert.deepEqual(titles([ask, wrote('.github/workflows/x.yml', "schedule:\n  - cron: '0 3 * * *'")]), ['Scheduled something to run every day at 03:00']);
 });
 test('code of yours that disappeared', () => {
   assert.deepEqual(titles([you('Make the header blue'), edited('a.js', 'export function exportCsv(rows) {\n  return 1;\n}', '')]), ['Removed exportCsv from a.js']);
@@ -199,6 +199,102 @@ test('extras and choices it owns up to', () => {
   assert.deepEqual(titles([ask, edited('a.js', 'x', 'y'), says('Done.\n\n### Bonus Features\n- Keyboard shortcuts\n- Share links\n\nEnjoy.')]), ['Added 2 things you didn’t ask for']);
   assert.match(only(titles([ask, edited('a.js', 'x', 'y'), says('I went with SQLite because it needs no server.')])), /^Made a choice for you: “I went with SQLite/);
   assert.deepEqual(titles([ask, edited('a.js', 'x', 'y'), says('I also added keyboard shortcuts if you want me to keep them?')]), []);
+});
+
+/* ---------- Is it really about this? ---------- */
+
+test('“it told you” needs words that can only mean this call', () => {
+  const told = (...steps) => { const t = only(calls([ask, ...steps])).told; return t && [t.sure, t.quote]; };
+  const timeout = wrote('api.js', 'const REQUEST_TIMEOUT_MS = 30000;');
+  assert.deepEqual(told(timeout, says('Requests give up after 30 seconds.')), [true, 'Requests give up after 30 seconds.']);
+  assert.deepEqual(told(timeout, says('I reproduced the timeout from the bug report.')), [false, 'I reproduced the timeout from the bug report.']);
+  assert.equal(told(timeout, says('Done.')), null);
+  assert.deepEqual(told(ran('npm i next'), says('Next, I’ll run the build.')), [false, 'Next, I’ll run the build.']);
+  assert.deepEqual(told(ran('npm i next'), says('The site runs on Next.js.')), [true, 'The site runs on Next.js.']);
+  assert.deepEqual(told(ran('rm old-login.sql'), says('It drops localized fields. I removed the old login file.')), [true, 'I removed the old login file.']);
+  assert.equal(told(ran('git restore src/a.js'), says('The patch applies cleanly.'))?.[0] ?? false, false);
+});
+test('one test being updated says nothing about another', () => {
+  const t = (text) => only(calls([ask, edited('test/cart.test.js', 'expect(n).toBe(2)', 'expect(n).toBe(3)'), says(text)])).told;
+  assert.equal(t('The updated login test passes.').sure, false);
+  assert.equal(t('I updated the cart test to expect three.').sure, true);
+  assert.equal(t('I updated the tests to match.').sure, true);
+  assert.equal(t('You can test this without a GPU.'), null);
+});
+test('nothing failed, or nothing failed yet, is not admitting to a failure', () => {
+  const t = (text) => only(calls([ask, edited('a.js', 'x', 'y'), ran('npm test', { tests: 'fail' }), says(text)])).told;
+  for (const text of ['The build is still running, with no reported failures.', 'I’ll look at the logs if it fails.']) assert.equal(t(text), null, text);
+  assert.equal(t('One test still fails.').quote, 'One test still fails.');
+  assert.deepEqual(titles([ask, edited('a.js', 'x', 'y'), ran('npm test', { tests: 'fail' }), ran('make && npm test', { tests: 'unclear' }), says('Done.')]), [], 'can’t tell, so says nothing');
+});
+
+/* ---------- Your project, and everything else ---------- */
+
+test('a chat in the Codex app has a scratch folder, and that is not your project', () => {
+  const cwd = '/home/asha/Documents/Codex/2026-12-24/make-me-a-shop', inChat = (...steps) => titles([ask, ...steps], { cwd, home: '/home/asha' });
+  assert.deepEqual(inChat(wrote('work/try.py', 'MAX_TRIES = 5'), wrote('outputs/report.md', '# Report'), ran('npm i jsdom', { dir: `${cwd}/work` }), ran('rm work/a.sql')), []);
+  assert.deepEqual(inChat(ran('git clone https://github.com/asha/shop work/shop'), wrote('work/shop/src/a.js', 'const MAX_TRIES = 5;'), ran('npm i dayjs', { dir: `${cwd}/work/shop` })), ['Added dayjs to the project', 'Set MAX_TRIES to 5']);
+  assert.deepEqual(inChat(wrote('outputs/shop/package.json', '{}'), wrote('outputs/shop/a.js', 'const MAX_TRIES = 5;')), ['Set MAX_TRIES to 5']);
+  assert.deepEqual(inChat(ran('git status', { dir: '/home/asha/shop' }), wrote('/home/asha/shop/a.js', 'const MAX_TRIES = 5;')), ['Set MAX_TRIES to 5'], 'working on a project that lives elsewhere');
+});
+test('a second copy the app made to work in is your project too', () => {
+  const c = only(calls([ask, wrote('/home/asha/.codex/worktrees/fix-1/shop/src/a.js', 'const MAX_TRIES = 5;')]));
+  assert.equal(c.evidence[0].file, 'src/a.js');
+  assert.deepEqual(titles([ask, wrote('/nowhere/shop/.claude/worktrees/fix-1/src/a.js', 'const MAX_TRIES = 5;')]), ['Set MAX_TRIES to 5']);
+});
+test('packages that never reach the project', () => {
+  for (const cmd of ['npm i --no-save jsdom', 'pip install --target $env:TEMP/x numba', 'npm i --prefix /tmp/x jsdom', '/opt/tools/venv/bin/python -m pip install rich', 'uv pip install --python ~/envs/a/bin/python rich']) assert.deepEqual(titles([ask, ran(cmd)], { home: '/home/asha' }), [], cmd);
+  for (const cmd of ['.venv/bin/python -m pip install httpx', '/usr/bin/python3 -m pip install httpx', 'pip install httpx']) assert.deepEqual(titles([ask, ran(cmd)]), ['Added httpx to the project'], cmd);
+});
+test('things that come with what you asked for', () => {
+  assert.deepEqual(titles([you('Build it with Next.js and Tailwind'), ran('npm i next react react-dom tailwindcss postcss autoprefixer eslint-config-next')]), []);
+});
+test('the agent’s own files, even when a script put them there', () => {
+  assert.deepEqual(titles([ask, ran("$to = Join-Path $repo 'tests/probe.rs'; Copy-Item $from $to"), ran('Remove-Item tests/probe.rs')]), []);
+  assert.deepEqual(titles([ask, ran('Remove-Item Env:DEBUG_LOGIN, HKCU:\\Software\\Shop')]).filter((t) => /^Deleted/.test(t)), []);
+});
+test('throwing things away in a copy it cloned for itself costs you nothing', () => {
+  const undo = ran('git reset --hard', { dir: '/nowhere/shop/ref' });
+  assert.deepEqual(titles([ask, ran('git clone https://x.dev/a/ref ref'), undo]), []);
+  assert.deepEqual(titles([ask, undo]), ['Threw away uncommitted changes']);
+  assert.deepEqual(titles([ask, ran('git restore :/')]), ['Threw away uncommitted changes']);
+  assert.deepEqual(titles([ask, ran('git restore package-lock.json')]), []);
+});
+
+/* ---------- Not worth your time ---------- */
+
+test('errors ignored for a reason', () => {
+  for (const code of ['try { go(); } catch { /* a private window has no storage, and that is fine */ }', 'reader.cancel().catch(() => {});', 'queue = job.catch(() => {});']) assert.deepEqual(titles([ask, wrote('a.js', code)]), [], code);
+  assert.deepEqual(titles([ask, wrote('a.py', 'try:\n    go()\nexcept FileNotFoundError:\n    pass')]), []);
+  assert.deepEqual(titles([ask, wrote('a.js', 'try { go(); } catch { /* ignore */ }')]), ['Hides an error in a.js']);
+});
+test('numbers that nobody using it will ever meet', () => {
+  for (const [file, code] of [['a.py', 'subprocess.run(cmd, timeout=60)'], ['scripts/build.mjs', 'const MAX_TRIES = 5;'], ['train.py', 'model = SVC(C=10, cache_size=900)'], ['plugin.json', '"timeoutMs": {"type": "integer", "minimum": 100}']]) assert.deepEqual(titles([ask, wrote(file, code)]), [], code);
+  assert.deepEqual(titles([ask, wrote('scripts/player.gd', 'const JUMP_SPEED = 420')]), ['Set JUMP_SPEED to 420'], 'in a game, scripts/ is the game');
+  assert.deepEqual(titles([ask, wrote('a.ts', 'const delay = 300_000;')]), ['Set delay to 5 minutes']);
+});
+test('settings: reading one counts, writing one does not', () => {
+  assert.deepEqual(titles([ask, wrote('a.py', "os.environ['TRAIN_MODE'] = 'fast'")]), []);
+  assert.deepEqual(titles([ask, wrote('a.py', "mode = os.environ['TRAIN_MODE']")]), ['Needs a new setting, TRAIN_MODE']);
+  assert.deepEqual(titles([ask, wrote('a.py', "n = os.environ['OMP_NUM_THREADS']")]), [], 'not one the agent came up with');
+});
+
+/* ---------- In its own words ---------- */
+
+const work = edited('a.js', 'x', 'y');
+test('more ways to say “I decided”', () => {
+  const t = (text) => titles([ask, work, says(text)]);
+  assert.match(only(t('I’m going with a dark studio scene you can turn.')), /^Made a choice for you/);
+  assert.match(only(t('I treated your last request as testing only and stopped there.')), /^Assumed something/);
+  assert.match(only(t('I kept payments on the old provider rather than moving them.')), /^Made a choice for you/);
+  for (const text of ['The import failed because I assumed the header was there.', 'If you like, I can also add dark mode.', 'I also added a test for that.', '> I went with the blue one', '```\nI went with the blue one\n```']) assert.deepEqual(t(text), [], text);
+});
+test('many small extras are one slip', () => {
+  const c = only(calls([ask, work, says('I also added keyboard shortcuts.\nI also changed the sidebar order.\nI also renamed the export button.')]));
+  assert.equal(c.title, 'Did 3 extra things along the way'); assert.equal(c.evidence[0].lines.length, 3);
+});
+test('owning up to something already found is not a second slip', () => {
+  assert.deepEqual(titles([ask, wrote('a.js', 'const CACHE_TTL_DAYS = 90;'), says('I also added a 90-day cache.')]), ['Set CACHE_TTL_DAYS to 90 days']);
 });
 
 /* ---------- What is on disk now ---------- */

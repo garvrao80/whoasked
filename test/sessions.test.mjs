@@ -102,3 +102,9 @@ test('the list: newest first, chats without work left out, big files only peeked
   fs.utimesSync(path.join(home, '.claude/projects/p/one.jsonl'), 1, 1);
   assert.deepEqual(overview(home).sessions.map((s) => s.title), ['Second', 'Fix the header']);
 });
+test('a test run that passes without saying so still counts as passing', () => {
+  const row = (n, type, content, more = {}) => JSON.stringify({ type, timestamp: new Date(1.79e12 + n).toISOString(), cwd: '/nowhere/shop', message: { role: type, content }, ...more });
+  const run = (n, command, out, bad) => [row(n, 'assistant', [{ type: 'tool_use', id: `t${n}`, name: 'Bash', input: { command } }]), row(n + 1, 'user', [{ type: 'tool_result', tool_use_id: `t${n}`, content: out, is_error: bad }])];
+  const home = folder({ '.claude/projects/a/x.jsonl': [row(0, 'user', 'Go'), ...run(1, 'npm test', '1 failed', true), ...run(3, 'npm test', 'PASS: drag, snap and seek', false), ...run(5, 'make && npm test', 'make: no rule', true), ...run(7, 'npm test | tail -5', '2 failing', false)].join('\n') });
+  assert.deepEqual(load(findLogs(home)[0]).steps.filter((s) => s.kind === 'run').map((s) => s.tests), ['fail', 'pass', 'unclear', 'fail']);
+});
