@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
-import { check, parseReply, prompt, transcript } from '../src/deep.mjs';
+import { ask, check, parseReply, prompt, transcript } from '../src/deep.mjs';
 import { findCalls } from '../src/find.mjs';
 import { reply } from '../src/reply.mjs';
-import { edited, ran, says, session, wrote, you } from './helpers.mjs';
+import { edited, folder, ran, says, session, wrote, you } from './helpers.mjs';
 
 const s = session([you('Add login'), wrote('a.js', 'const sessions = new Map();\n.slice(-20)'), ran('node a.js'), says('Logins are kept in memory for now.'), edited('b.js', 'old way', 'new way')]);
 const { ctx } = findCalls(s, { home: '/nowhere' });
@@ -46,4 +48,44 @@ test('the message back: undo, explain, leave alone', () => {
   assert.equal(reply(cards, {}), ''); assert.equal(reply(cards, { [id('dayjs')]: 'keep' }), '');
   const text = reply(cards, { [id('dayjs')]: 'undo', [id('a.sql')]: 'why', [id('Pushed')]: 'keep' });
   assert.match(text, /Undo this:\n1\. Added dayjs to the project \(npm i dayjs\)\. Remove dayjs/); assert.match(text, /Explain this before you change anything[^\n]*\n1\. Deleted a\.sql/); assert.match(text, /fine, leave it as it is:\n- Pushed/);
+});
+
+/* ---------- Starting Claude Code and Codex, the way each system does it ---------- */
+
+// A stand-in command in a folder with spaces in its name. On Windows it is a .cmd file, which is how npm installs them.
+const realPath = process.env.PATH;
+function standIn(t, agent, body) {
+  const dir = path.join(folder(), 'a folder with spaces'), js = path.join(dir, 'stand-in.mjs');
+  fs.mkdirSync(dir); fs.writeFileSync(js, `import fs from 'node:fs'; const args = process.argv.slice(2); let got = ''; process.stdin.setEncoding('utf8').on('data', (d) => { got += d; }).on('end', () => { ${body} });`);
+  if (process.platform === 'win32') fs.writeFileSync(path.join(dir, `${agent}.cmd`), `@"${process.execPath}" "%~dp0stand-in.mjs" %*\r\n`);
+  else fs.writeFileSync(path.join(dir, agent), `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`, { mode: 0o755 });
+  process.env.PATH = dir + path.delimiter + realPath; t.after(() => { process.env.PATH = realPath; });
+}
+const tricky = 'One line\n"quotes" & %PATH% ^ | > < $HOME `x` é “y”\n'.repeat(4000);
+
+test('Claude Code gets the whole prompt and exactly the options we mean', async (t) => {
+  standIn(t, 'claude', "console.log(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ args, got }) }))");
+  const r = JSON.parse(await ask('claude', tricky).done);
+  assert.equal(r.got, tricky);
+  assert.deepEqual(r.args, ['-p', '--output-format', 'json', '--no-session-persistence', '--safe-mode', '--strict-mcp-config', '--tools', '', '--model', 'sonnet']);
+});
+test('Codex gets the whole prompt and writes its answer where we look', async (t) => {
+  standIn(t, 'codex', "fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JSON.stringify({ args, got }))");
+  const r = JSON.parse(await ask('codex', tricky, { model: 'gpt-5.5' }).done);
+  assert.equal(r.got, tricky); assert.deepEqual(r.args.slice(-3), ['--model', 'gpt-5.5', '-']); assert.equal(r.args[r.args.indexOf('--sandbox') + 1], 'read-only');
+});
+test('when it fails, you get its own words', async (t) => {
+  standIn(t, 'claude', "console.log(JSON.stringify({ is_error: true, result: 'You have hit your limit' })); process.exitCode = 1;");
+  await assert.rejects(ask('claude', 'x').done, /Claude Code said: You have hit your limit/);
+  standIn(t, 'codex', "console.error('Error: not logged in'); process.exitCode = 1;");
+  await assert.rejects(ask('codex', 'x').done, /Codex said: Error: not logged in/);
+});
+test('stopping it stops it', async (t) => {
+  standIn(t, 'claude', 'setTimeout(() => {}, 60_000);');
+  const job = ask('claude', 'x'); setTimeout(job.cancel, 400);
+  await assert.rejects(job.done, /Stopped/);
+});
+test('a model name can’t smuggle in anything else', async (t) => {
+  standIn(t, 'claude', "console.log('{}')");
+  for (const model of ['x & calc', 'x"y', '$(id)', '%PATH%', 'a b']) await assert.rejects(ask('claude', 'x', { model }).done, /isn’t a model name/);
 });

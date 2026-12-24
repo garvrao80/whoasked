@@ -62,9 +62,17 @@ test('the command: text, JSON, help, mistakes, and nothing to show', async () =>
   const wrong = await run(['--nope']); assert.equal(wrong.code, 1); assert.match(wrong.stderr, /--demo/);
   const home = folder(), none = await run([], { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: '', CODEX_HOME: '' }); assert.equal(none.code, 1); assert.match(none.stderr, /whoasked --demo/);
 });
+test('the command: a long answer arrives whole', async () => {
+  const row = (type, content, n) => JSON.stringify({ type, timestamp: new Date(1.79e12 + n).toISOString(), cwd: '/nowhere/shop', message: { role: type, content } });
+  const rows = [row('user', 'Go', 0)];
+  for (let n = 1; n <= 1500; n++) rows.push(row('assistant', [{ type: 'tool_use', id: `t${n}`, name: 'Bash', input: { command: `npm i package-number-${n}` } }], n * 2), row('user', [{ type: 'tool_result', tool_use_id: `t${n}`, content: 'ok' }], n * 2 + 1));
+  const home = folder({ '.claude/projects/a/long.jsonl': rows.join('\n') }), env = { ...process.env, HOME: home, USERPROFILE: home }; delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME;
+  const { stdout } = await promisify(execFile)(process.execPath, [bin, '--json'], { env, maxBuffer: 1e8 });
+  assert.ok(stdout.length > 500_000); assert.equal(JSON.parse(stdout).calls.length, 1500);
+});
 test('the command: picks the session for the folder you are in', async () => {
   const row = (cwd, text) => JSON.stringify({ type: 'user', timestamp: '2026-12-24T10:00:00Z', cwd, message: { role: 'user', content: text } }) + '\n' + JSON.stringify({ type: 'assistant', timestamp: '2026-12-24T10:00:01Z', cwd, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'npm i dayjs' } }] } }) + '\n' + JSON.stringify({ type: 'user', timestamp: '2026-12-24T10:00:02Z', cwd, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: 'ok' }] } });
-  const work = fs.realpathSync(folder()), home = folder({ '.claude/projects/a/here.jsonl': row(work, 'This folder'), '.claude/projects/b/newer.jsonl': row('/elsewhere', 'Another folder') });
+  const work = fs.realpathSync.native(folder()), home = folder({ '.claude/projects/a/here.jsonl': row(work, 'This folder'), '.claude/projects/b/newer.jsonl': row('/elsewhere', 'Another folder') });
   fs.utimesSync(path.join(home, '.claude/projects/a/here.jsonl'), 1e9, 1e9);
   const env = { ...process.env, HOME: home, USERPROFILE: home, NO_COLOR: '1' }; delete env.CLAUDE_CONFIG_DIR; delete env.CODEX_HOME;
   const out = await promisify(execFile)(process.execPath, [bin, '--text'], { env, cwd: work }); assert.match(out.stdout, /This folder/);

@@ -14,6 +14,16 @@ export function resolve(dir, file, home = '') {
   return p.resolve(dir || (p === path.win32 ? 'C:\\' : '/'), f);
 }
 
+// file:///C:/Users/me/shop and file:///home/me/shop, read by the rules of the machine that wrote them.
+export function fromFileUrl(url) {
+  if (!String(url ?? '').startsWith('file:')) return url;
+  try {
+    const { host, pathname } = new URL(url), name = decodeURIComponent(pathname);
+    if (host && host !== 'localhost') return `\\\\${host}${name.replace(/\//g, '\\')}`;
+    return /^\/[A-Za-z]:/.test(name) ? name.slice(1).replace(/\//g, '\\') : name;
+  } catch { return url; }
+}
+
 const flat = (f) => { const s = slash(f).replace(/\/+$/, ''); return /^[A-Za-z]:/.test(s) ? s.toLowerCase() : s; };
 export const same = (a, b) => flat(a) === flat(b);
 export const inside = (dir, file) => Boolean(dir) && (flat(file) + '/').startsWith(flat(dir) + '/');

@@ -9,8 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { fileURLToPath } from 'node:url';
-import { resolve } from './paths.mjs';
+import { fromFileUrl, resolve } from './paths.mjs';
 import { heredocs, isTestRun, split, writesByHand } from './shell.mjs';
 
 const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
@@ -263,7 +262,7 @@ function readCodex(file) {
         }
       } else if (i.type === 'CommandExecution') {
         const cmd = [i.command].flat().at(-1) ?? '';
-        const dir = String(i.cwd ?? '').startsWith('file:') ? fileURLToPath(i.cwd) : i.cwd ?? cwd;
+        const dir = fromFileUrl(i.cwd ?? cwd);
         ran(e, cmd, dir, Boolean(i.exit_code ?? i.exitCode) || /fail|declin/.test(i.status ?? ''), i.aggregated_output ?? i.aggregatedOutput);
       }
     } else if (e.type === 'response_item' && /^(function|custom_tool|local_shell)_call$/.test(p.type ?? '') && !items.has(p.call_id)) {
@@ -281,7 +280,7 @@ function readCodex(file) {
       else if (cmd && !itemRuns && p.name !== 'write_stdin') ran(e, cmd, dir, failed(p.call_id), outputs.get(p.call_id));
     }
   }
-  return { steps, cwd: cwd?.startsWith?.('file:') ? fileURLToPath(cwd) : cwd, helper: sub, rules: [...new Set(rules)] };
+  return { steps, cwd: fromFileUrl(cwd), helper: sub, rules: [...new Set(rules)] };
 }
 
 /* ---------- Finding and loading ---------- */
@@ -358,7 +357,7 @@ function peek(log) {
     else if (e.type === 'event_msg' && p.type === 'user_message') first = typed(p.message);
     else if (e.type === 'event_msg' && p.item?.type === 'UserMessage') first = typed(textOf(p.item.content));
   }
-  return { ...log, cwd, helper, title: titled(title || first), worth: !helper && Boolean(first) && (!whole || WORK.test(text)) };
+  return { ...log, cwd: fromFileUrl(cwd), helper, title: titled(title || first), worth: !helper && Boolean(first) && (!whole || WORK.test(text)) };
 }
 
 export function overview(home = os.homedir(), { limit = 40, scan = 400 } = {}) {

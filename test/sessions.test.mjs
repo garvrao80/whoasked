@@ -35,6 +35,14 @@ test('Codex: a recorded session', () => {
   assert.ok(t.includes('Added zod to the project') && t.includes('Deleted users.backup.json') && t.includes('Picked 2 numbers in validate.js'), t.join(' | '));
   assert.ok(!t.some((x) => /Pushed/.test(x)), 'that push failed');
 });
+test('Codex: folder links are read by the rules of the computer that wrote them', () => {
+  const log = (cwd, link) => { const r = (type, payload) => JSON.stringify({ timestamp: at(), type, payload }), item = (i) => r('event_msg', { type: 'item_completed', item: i }); return folder({ '.codex/sessions/2026/12/24/rollout-2026-12-24T22-56-00-01a2a916-9b4f-7ac0-80da-ad12ed83ab03.jsonl': [r('session_meta', { cwd }), item({ type: 'UserMessage', content: [{ type: 'text', text: 'Go' }] }), item({ type: 'CommandExecution', id: 'c', command: ['sh', '-c', 'rm old.sql'], cwd: link, status: 'completed' })].join('\n') }); };
+  for (const [cwd, link] of [['C:\\Users\\Asha K\\shop', 'file:///C:/Users/Asha%20K/shop'], ['/home/asha k/shop', 'file:///home/asha%20k/shop'], ['\\\\server\\work\\shop', 'file://server/work/shop']]) {
+    const s = load(findLogs(log(cwd, link))[0]);
+    assert.equal(s.steps[1].dir, cwd);
+    assert.deepEqual(findCalls(s, { home: '/nowhere' }).cards.map((c) => c.title), ['Deleted old.sql'], cwd);
+  }
+});
 test('Codex: a compressed log', { skip: !zlib.zstdCompressSync && 'needs Node 22.15' }, () => {
   const home = folder(); const dir = path.join(home, '.codex/sessions/2026/12/24'); fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'rollout-2026-12-24T22-56-00-01a2a916-9b4f-7ac0-80da-ad12ed83ab01.jsonl.zst'), zlib.zstdCompressSync(read('fixtures/codex.jsonl')));
