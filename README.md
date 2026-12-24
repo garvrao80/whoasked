@@ -6,12 +6,13 @@ Your coding agent made 12 calls. Who asked?
 
 Agents settle things without telling you. They add a package, change a test so it passes, make up “Trusted by 10,000+ customers”, or commit when you said not to. `whoasked` reads the log your agent already keeps, finds those calls, and hands you each one as a permission slip you never signed.
 
-Keep it, undo it, or ask why. Then paste the reply it writes back into your session.
+Keep it, undo it, or ask why. Then paste the reply it writes back into your session, and the rules it suggests into your `CLAUDE.md` or `AGENTS.md`.
 
 ## Use it
 
 ```bash
 npx github:garvrao80/whoasked          # your latest session in this folder
+npx github:garvrao80/whoasked --all    # all your sessions, and what each one had
 npx github:garvrao80/whoasked --demo   # or try it on a made-up one
 ```
 
@@ -22,6 +23,7 @@ It works with **Claude Code** and **Codex**, on their command lines and in their
 | | For example |
 | --- | --- |
 | Against your word | committed after you wrote “never commit without asking me” |
+| Your own rules | ran `npm` when your `CLAUDE.md` says pnpm, changed a file you said to leave alone, never ran the linter you asked for |
 | Tests | changed what a test expects, skipped one, or signed off while they were failing |
 | Security | wrote a default secret into the code, let any website call your server |
 | Made-up claims | “Trusted by 10,000+ teams” on a page for something with no users |
@@ -35,7 +37,7 @@ It works with **Claude Code** and **Codex**, on their command lines and in their
 
 Every find gets three questions:
 
-1. **Did you ask?** If you mentioned it, or your `CLAUDE.md` or `AGENTS.md` does, it isn’t shown.
+1. **Did you ask?** If you mentioned it, or your `CLAUDE.md` or `AGENTS.md` does, it isn’t shown. If you ruled it out, it goes on top, with your own words next to it.
 2. **Did you get a say?** If the agent proposed it and you replied before it happened, it isn’t shown.
 3. **Did it tell you?** If it did, the slip quotes it. If it only came close, the slip shows you the closest thing it said. If not, the slip says which words it looked for.
 
@@ -52,7 +54,7 @@ Some calls don’t show up as a pattern, such as a feature nobody wanted or a re
 - It only reads your logs. It never changes them, and it never touches your code.
 - The page runs on your computer and can’t be reached from anywhere else.
 - Nothing is sent anywhere unless you press **Look deeper**. Things that look like keys or passwords are hidden first.
-- Your decisions are kept in `~/.whoasked`. Delete the folder to forget them.
+- Your decisions and the counts for the list of sessions are kept in `~/.whoasked`. Delete the folder to forget them.
 - The picture you can share has the counts only.
 
 ## Good to know
@@ -68,9 +70,9 @@ Some calls don’t show up as a pattern, such as a feature nobody wanted or a re
 Add any of these to the command above.
 
 ```
---list          list your recent sessions
+--all           all your sessions, with the number of calls in each
 --session ID    open one of them
---text          print the calls without opening the page
+--text          print it in the terminal without opening the page
 --json          the same, as JSON
 --model NAME    model for the deeper look
 ```
@@ -84,7 +86,7 @@ npm test
 npm run demo
 ```
 
-The rules are in [`src/find.mjs`](src/find.mjs), and each one has a test for when it should speak up and when it should stay quiet.
+What it looks for is in [`src/find.mjs`](src/find.mjs), how it reads your rules is in [`src/words.mjs`](src/words.mjs) and [`src/house.mjs`](src/house.mjs). Everything it looks for has a test for when it should speak up and when it should stay quiet.
 
 Also worth a look: [you-decided](https://github.com/keemgdeok/you-decided) goes the other way and reports the decisions *you* made in the chat.
 

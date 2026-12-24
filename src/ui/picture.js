@@ -1,14 +1,15 @@
 // A picture of the counts, drawn here in the browser. No code, titles or file names go in it.
 const LABELS = {
-  package: ['package it added', 'packages it added'], number: ['number it picked', 'numbers it picked'], deleted: ['thing it deleted', 'things it deleted'],
-  test: ['test it changed', 'tests it changed'], check: ['check it skipped', 'checks it skipped'], error: ['error it hid', 'errors it hid'],
-  security: ['security hole it opened', 'security holes it opened'], setting: ['setting it needs from you', 'settings it needs from you'],
-  service: ['outside service it uses', 'outside services it uses'], data: ['database change', 'database changes'], git: ['git move of its own', 'git moves of its own'],
-  extra: ['extra it threw in', 'extras it threw in'], unfinished: ['thing it left unfinished', 'things it left unfinished'], computer: ['change to your computer', 'changes to your computer'],
-  claim: ['claim it made up', 'claims it made up'], removed: ['piece of your code it dropped', 'pieces of your code it dropped'], approach: ['approach it picked', 'approaches it picked'],
-  behaviour: ['behaviour it invented', 'behaviours it invented'], leftout: ['request it cut short', 'requests it cut short'], assumption: ['assumption it made', 'assumptions it made'], design: ['design choice', 'design choices'],
+  rule: ['rule of yours broken', 'rules of yours broken'],
+  package: ['package added', 'packages added'], number: ['number picked', 'numbers picked'], deleted: ['thing deleted', 'things deleted'],
+  test: ['test changed', 'tests changed'], check: ['check skipped', 'checks skipped'], error: ['error hidden', 'errors hidden'],
+  security: ['security hole opened', 'security holes opened'], setting: ['setting needed from you', 'settings needed from you'],
+  service: ['outside service used', 'outside services used'], data: ['database change', 'database changes'], git: ['git move', 'git moves'],
+  extra: ['extra thrown in', 'extras thrown in'], unfinished: ['thing left unfinished', 'things left unfinished'], computer: ['change to your computer', 'changes to your computer'],
+  claim: ['claim made up', 'claims made up'], removed: ['piece of your code dropped', 'pieces of your code dropped'], approach: ['approach picked', 'approaches picked'],
+  behaviour: ['behaviour invented', 'behaviours invented'], leftout: ['request cut short', 'requests cut short'], assumption: ['assumption made', 'assumptions made'], design: ['design choice', 'design choices'],
 };
-const RANK = ['claim', 'security', 'deleted', 'removed', 'test', 'number', 'package', 'git', 'leftout', 'behaviour', 'error', 'check', 'data', 'computer', 'unfinished', 'extra', 'approach', 'assumption', 'service', 'setting', 'design'];
+const RANK = ['rule', 'claim', 'security', 'deleted', 'removed', 'test', 'number', 'package', 'git', 'leftout', 'behaviour', 'error', 'check', 'data', 'computer', 'unfinished', 'extra', 'approach', 'assumption', 'service', 'setting', 'design'];
 
 export function tallies(cards, max = 5) {
   const n = {};
@@ -32,7 +33,7 @@ export async function drawPicture(canvas, { agent, cards }) {
   for (const l of head) { c.fillText(l, 68, y); y += size * 1.12; }
   const quiet = cards.filter((k) => !k.told).length;
   type(450, 30); c.fillStyle = '#ccd3f7';
-  if (quiet) c.fillText(quiet === n ? 'It never mentioned any of them.' : `It never mentioned ${quiet} of them.`, 70, y + 2);
+  if (quiet) c.fillText(`${/^My/.test(agent) ? 'They' : 'It'} never mentioned ${quiet === n ? (n === 1 ? 'it' : 'any of them') : `${quiet} of them`}.`, 70, y + 2);
   type(800, 30, 'expanded'); c.fillStyle = '#fff'; c.fillText('whoasked', 70, H - 66);
 
   // The slip, with two more waiting under it.

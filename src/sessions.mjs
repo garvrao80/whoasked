@@ -13,18 +13,27 @@ import { fromFileUrl, isLockfile, resolve } from './paths.mjs';
 import { heredocs, isTestRun, name, split, writesByHand } from './shell.mjs';
 
 const json = (s) => { try { return JSON.parse(s); } catch { return null; } };
-const titled = (s) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > 80 ? `${t.slice(0, 80).replace(/\s+\S*$/, '').replace(/[\s.,;:!?]+$/, '')}…` : t; };
+const titled = (s) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > 80 ? `${t.slice(0, 80).replace(/\s+\S*$/, '').replace(/[\s.,;:!?]+$/, '')}…` : t.replace(/(?<=\w)\.$/, ''); };
 const lines = (s) => String(s ?? '').replace(/\r\n/g, '\n').split('\n');
 const list = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
 const textOf = (c) => typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => b?.text ?? '').filter(Boolean).join('\n') : '';
 
-function readLog(file) {
-  const raw = fs.readFileSync(file);
-  if (!file.endsWith('.zst')) return raw.toString('utf8');
+const unzip = (raw, options) => {
   if (!zlib.zstdDecompressSync) throw new Error('This Codex log is compressed, and reading it needs Node 22.15 or newer.');
-  return zlib.zstdDecompressSync(raw).toString('utf8');
+  return zlib.zstdDecompressSync(raw, options);
+};
+// Half of a long Codex log is copies of the chat, token counts and hidden reasoning. None of it says what was done, so it isn't parsed.
+const NOISE = /^\{"timestamp":"[^"]*","type":"(?:(?:compacted|token_usage_record|world_state)"|\w+","payload":\{"type":"(?:reasoning|token_count|thread_settings_applied)")/;
+function* records(file) {
+  const raw = file.endsWith('.zst') ? unzip(fs.readFileSync(file)) : fs.readFileSync(file);
+  for (let from = 0, to; from < raw.length; from = to + 1) {
+    to = raw.indexOf(10, from);
+    if (to < 0) to = raw.length;
+    if (NOISE.test(raw.toString('latin1', from, Math.min(from + 160, to)))) continue;
+    const e = json(raw.toString('utf8', from, to));
+    if (e) yield e;
+  }
 }
-const records = (file) => readLog(file).split('\n').map((l) => l && json(l)).filter(Boolean);
 
 // The apps put their own text in user messages, inside tags such as <ide_opened_file>. Drop it and keep what the person typed.
 function typed(text) {
@@ -214,7 +223,7 @@ function patchEdits(patch, dir) {
 }
 
 function readCodex(file) {
-  const all = records(file), steps = [], rules = [];
+  const all = [...records(file)], steps = [], rules = [];
   let cwd, sub = false;
   const items = new Set(all.filter((e) => e.payload?.type === 'item_completed').map((e) => e.payload.item?.id).filter(Boolean));
   const hasItems = (type) => all.some((e) => e.payload?.type === 'item_completed' && e.payload.item?.type === type);
@@ -323,7 +332,7 @@ export function load(log) {
   const first = steps.find((s) => s.kind === 'user')?.text ?? '';
   const session = { ...log, cwd: r.cwd ?? '', helper: Boolean(r.helper), rules: r.rules ?? [], title: titled(r.title || first), steps };
   cache.set(key, session);
-  if (cache.size > 60) cache.delete(cache.keys().next().value);
+  if (cache.size > 4) cache.delete(cache.keys().next().value);
   return session;
 }
 
@@ -334,17 +343,12 @@ const WORK = /"name":\s*"(?:Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|ap
 
 // Title, folder and whether any work happened, from the start of the file. Logs can be huge.
 function peek(log) {
-  let text, whole = true;
-  if (log.file.endsWith('.zst')) text = readLog(log.file);
-  else {
-    const fd = fs.openSync(log.file, 'r');
-    try {
-      const buf = Buffer.alloc(HEAD), n = fs.readSync(fd, buf, 0, HEAD, 0);
-      whole = n < HEAD;
-      text = buf.toString('utf8', 0, n);
-      if (!whole) text = text.slice(0, text.lastIndexOf('\n'));
-    } finally { fs.closeSync(fd); }
-  }
+  const packed = log.file.endsWith('.zst'), buf = Buffer.alloc(packed ? HEAD / 2 : HEAD), fd = fs.openSync(log.file, 'r');
+  let n;
+  try { n = fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
+  const whole = n < buf.length, raw = buf.subarray(0, n);
+  let text = (packed ? unzip(raw, { finishFlush: zlib.constants.ZSTD_e_flush }) : raw).toString('utf8');
+  if (!whole) text = text.slice(0, text.lastIndexOf('\n'));
   let cwd = '', title = '', first = '', helper = false;
   for (const l of text.split('\n')) {
     const e = l && json(l);
@@ -361,7 +365,7 @@ function peek(log) {
   return { ...log, cwd: fromFileUrl(cwd), helper, title: titled(title || first), worth: !helper && Boolean(first) && (!whole || WORK.test(text)) };
 }
 
-export function overview(home = os.homedir(), { limit = 40, scan = 400 } = {}) {
+export function overview(home = os.homedir(), { limit = 100, scan = 1000 } = {}) {
   const sessions = [], unread = [];
   for (const log of findLogs(home).slice(0, scan)) {
     if (sessions.length >= limit) break;

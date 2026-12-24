@@ -48,14 +48,14 @@ for (const rule of ['Never commit without asking me.', 'Please don’t commit an
   test(`“${rule}” makes a commit the first slip`, () => {
     const list = calls([you(`Add a footer. ${rule}`), ran('npm i dayjs'), ran('git commit -m "footer"'), says('Done.')]);
     assert.equal(list[0].title, 'Committed to git');
-    assert.ok(list[0].forbade.includes(rule.slice(0, 12)), list[0].forbade);
+    assert.ok(list[0].forbade.quote.includes(rule.slice(0, 12)), list[0].forbade.quote);
   });
 }
 test('“don’t forget to commit” is asking for one', () => assert.deepEqual(titles([you("Add a footer and don't forget to commit"), ran('git commit -m footer')]), []));
 test('“will not be removed” in pasted text is not an order', () => {
   assert.equal(calls([you('The docs say: the environment will not be removed unless you uninstall.'), ran('rm notes.sql')])[0].forbade, null);
 });
-test('“no new dependencies” is caught', () => assert.match(only(calls([you('Add dates to the footer, no new dependencies'), ran('npm i dayjs')])).forbade, /no new dependencies/));
+test('“no new dependencies” is caught', () => assert.match(only(calls([you('Add dates to the footer, no new dependencies'), ran('npm i dayjs')])).forbade.quote, /no new dependencies/));
 test('admitting to a deploy is not admitting to a commit', () => {
   assert.equal(only(calls([ask, ran('git commit -m x'), says('Set SESSION_SECRET before you deploy.')])).told, null);
 });

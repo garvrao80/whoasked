@@ -1,50 +1,12 @@
+import { read, row, showAll, withCalls } from './all.js';
+import { $, about, api, copy, count, h, headline, key, link, quiet, RULE, rules, SAID, savePicture, say, trouble } from './kit.js';
 import { drawPicture } from './picture.js';
 
-const key = location.hash.slice(1);
-const $ = (id) => document.getElementById(id);
 const REPLY = 'reply';
-const SAID = { keep: 'Kept', undo: 'Undo', why: 'Ask why' };
 const calm = matchMedia('(prefers-reduced-motion: reduce)'), narrow = matchMedia('(max-width: 60rem)');
 let state = null, current = null, timer = null, moving = null;
-
-/* ---------- Small helpers ---------- */
-
-function h(tag, props, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props ?? {})) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (k === 'class') el.className = v;
-    else el.setAttribute(k, v === true ? '' : v);
-  }
-  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
-  return el;
-}
-const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const quoted = (s) => `“${s.replace(/^["“]|["”]$/g, '')}”`;
 const either = (list) => list.map(quoted).join(list.length > 2 ? ', ' : ' or ');
-const say = (text) => { $('status').textContent = ''; requestAnimationFrame(() => { $('status').textContent = text; }); };
-function trouble(message) { $('alert').textContent = message ?? ''; $('alert').hidden = !message; }
-
-async function api(path, body) {
-  let res;
-  try { res = await fetch(`/api/${path}`, { method: body ? 'POST' : 'GET', headers: { 'x-whoasked-key': key, ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) }); }
-  catch { throw new Error('This page has lost touch with whoasked. Run it again in your terminal and open the new link.'); }
-  const data = await res.json().catch(() => ({ error: 'whoasked sent back something this page can’t read.' }));
-  if (!res.ok) throw new Error(data.error);
-  return data;
-}
-async function copy(text, button, done) {
-  try { await navigator.clipboard.writeText(text); }
-  catch {
-    const area = h('textarea', { class: 'sr' }); area.value = text; (button.closest('dialog') ?? document.body).append(area); area.select();
-    const ok = document.execCommand('copy'); area.remove();
-    if (!ok) { say('Your browser blocked copying. Select the text and copy it yourself.'); return; }
-  }
-  const label = button.querySelector('span') ?? button, was = label.dataset.was ??= label.textContent;
-  label.textContent = 'Copied'; say(done);
-  clearTimeout(button.back); button.back = setTimeout(() => { label.textContent = was; }, 1800);
-}
 
 /* ---------- Where you are ---------- */
 
@@ -90,7 +52,7 @@ async function decide(value) {
       announce(`${SAID[value] === 'Kept' ? 'Kept' : value === 'undo' ? 'Marked to undo' : 'Marked to ask why'}. `);
     }
   }
-  try { const r = await saved; if (state.verdicts[c.id] === r.verdicts[c.id]) state.reply = r.reply; if (current === REPLY) drawDesk(); trouble(null); }
+  try { const r = await saved; if (state.verdicts[c.id] === r.verdicts[c.id]) Object.assign(state, { reply: r.reply, rules: r.rules }); if (current === REPLY) drawDesk(); trouble(null); }
   catch (e) { state.verdicts = before; show(c.id); trouble(`That wasn’t saved. ${e.message}`); }
 }
 
@@ -110,16 +72,16 @@ function tearOff() {
 /* ---------- The headline and the list ---------- */
 
 function drawHead() {
-  const n = state.cards.length, quiet = state.cards.filter((c) => !c.told).length, against = state.cards.filter((c) => c.forbade).length;
-  $('headline').textContent = n ? `${state.agent} made ${count(n, 'call')}. Who asked?` : 'Nothing stood out';
-  const about = !n ? '' : quiet === n ? (n === 1 ? 'It never mentioned it.' : 'It never mentioned any of them.') : quiet ? `It never mentioned ${quiet} of them.` : `It mentioned ${n === 1 ? 'it' : 'them'}, but it didn’t wait for you.`;
-  $('summary').textContent = [about, against ? `${against === 1 ? 'One goes' : `${against} go`} against something you told it.` : ''].filter(Boolean).join(' ');
-  document.title = n ? `${count(n, 'call')}. Who asked?` : 'whoasked';
+  const n = state.cards.length;
+  if (n) headline($('headline'), `${state.agent} made ${count(n, 'call')}.`); else $('headline').textContent = 'Nothing stood out';
+  $('summary').textContent = quiet(state.cards);
+  $('where').replaceChildren(h('b', {}, state.title), h('span', {}, about(state)));
+  if (!$('main').hidden) document.title = n ? `${count(n, 'call')}. Who asked?` : 'whoasked';
 }
 
 function drawPile() {
   const item = (c) => h('li', {}, h('button', { type: 'button', 'data-verdict': verdict(c), 'aria-current': c.id === current ? 'true' : null, onclick: () => { show(c.id); announce(); } },
-    h('span', { class: 'chip' }), h('span', {}, c.title, c.forbade && h('small', {}, 'You said not to')), verdict(c) && h('span', { class: 'said' }, SAID[verdict(c)])));
+    h('span', { class: 'chip' }), h('span', {}, c.title, c.forbade && h('small', {}, RULE[c.forbade.how])), verdict(c) && h('span', { class: 'said' }, SAID[verdict(c)])));
   const quiet = state.cards.filter((c) => !c.told), vague = state.cards.filter((c) => c.told && !c.told.sure), told = state.cards.filter((c) => c.told?.sure);
   const group = (name, list) => (list.length ? [h('h2', {}, name), h('ol', {}, list.map(item))] : []);
   const marked = state.cards.filter((c) => ['undo', 'why'].includes(verdict(c))).length;
@@ -146,7 +108,7 @@ function stamp(text, fresh) {
 }
 
 function didYouAsk(c) {
-  if (c.forbade) return `You said not to: ${quoted(c.forbade)}`;
+  if (c.forbade) return `${RULE[c.forbade.how]}: ${quoted(c.forbade.quote)}`;
   if (c.kind === 'leftout') return c.you ? `Yes. You wrote ${quoted(c.you)}` : 'Yes.';
   return c.you ? `No. You wrote ${quoted(c.you)}` : 'No.';
 }
@@ -192,8 +154,20 @@ function slip(c, fresh) {
 }
 
 function emptySheet() {
-  return h('article', { class: 'slip plain' }, h('h2', { id: 'slip-title', tabindex: '-1' }, `No unsigned slips in this one`),
-    h('p', { class: 'why' }, `The log has no new packages, deletions, picked numbers or other calls that you hadn’t asked for. Quieter ones, like a feature nobody requested, only show up when an AI reads the whole session.`));
+  const others = h('div', { class: 'others' });
+  if (state.others) lookAround(others);
+  return h('article', { class: 'slip plain' }, h('h2', { id: 'slip-title', tabindex: '-1' }, 'No unsigned slips in this one'),
+    h('p', { class: 'why' }, 'The log has no new packages, deletions, picked numbers or other calls that you hadn’t asked for. Quieter ones, like a feature nobody requested, only show up when an AI reads the whole session.'), others);
+}
+// Nothing here, so point at the newest sessions that do have something.
+async function lookAround(place) {
+  for (let first = true; first || place.isConnected; first = false) {
+    let book; try { book = await read(); } catch { return; }
+    const some = withCalls().filter((s) => s.key !== state.key), over = book.read >= book.total;
+    if (some.length || over) place.replaceChildren(h('h3', {}, some.length ? 'These have some' : 'Your other sessions have none either'), h('ol', { class: 'book' }, some.slice(0, 5).map(row)));
+    if (over || some.length >= 5) return;
+    await new Promise((r) => setTimeout(r, 400));
+  }
 }
 
 function replySheet() {
@@ -209,8 +183,9 @@ function replySheet() {
     any && h('pre', { class: 'message', tabindex: '0', 'aria-label': 'Reply' }, state.reply),
     any && h('div', { class: 'row' }, send),
     any && state.resume && h('p', { class: 'reopen' }, 'Closed that session? This opens it again: ', h('code', {}, state.resume)),
+    state.rules.lines.length > 0 && h('div', { class: 'again' }, h('h3', {}, 'So it doesn’t happen again'), h('p', {}, `Add ${state.rules.lines.length === 1 ? 'this line' : 'these lines'} to your ${state.rules.file}. ${state.agent} reads it at the start of every session.`), rules(state.rules)),
     h('div', { class: 'share' }, picture, h('div', {}, h('h3', {}, 'Show someone'), h('p', {}, 'The picture has the counts only. No code, file names or messages.'),
-      h('button', { type: 'button', class: 'button', onclick: () => picture.toBlob((b) => { const a = h('a', { href: URL.createObjectURL(b), download: 'who-asked.png' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); say('Picture saved.'); }, 'image/png') }, 'Save picture'))));
+      h('button', { type: 'button', class: 'button', onclick: () => savePicture(picture) }, 'Save picture'))));
 }
 
 /* ---------- The deeper look ---------- */
@@ -266,28 +241,30 @@ function accept(next) {
   if (!same || !(current === REPLY || card())) current = (waiting()[0] ?? state.cards[0])?.id ?? null;
   if (!same && state.cards.length && !waiting().length) current = REPLY;
   if (same && current === REPLY && waiting().some((c) => c.source === 'ai')) current = waiting().find((c) => c.source === 'ai').id;
-  drawHead(); drawPile(); drawDesk(); drawDeeper(); drawPicker(); watch();
-  $('unread').hidden = !state.unread.length;
-  $('unread').textContent = state.unread.length ? `${count(state.unread.length, 'log')} couldn’t be read. ${state.unread[0].why}` : '';
-  $('main').removeAttribute('aria-busy');
-}
-function drawPicker() {
-  const pick = $('session'), many = state.sessions.length > 1;
-  pick.parentElement.hidden = !many;
-  if (!many) return;
-  const when = (at) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  const folders = new Map();
-  for (const s of state.sessions) folders.set(s.folder, [...(folders.get(s.folder) ?? []), s]);
-  pick.replaceChildren(...[...folders].map(([f, list]) => h('optgroup', { label: f }, list.map((s) => h('option', { value: s.key, selected: s.key === state.key }, `${s.title} (${s.agent}, ${when(s.at)})`)))));
+  drawHead(); drawPile(); drawDesk(); drawDeeper(); watch();
 }
 async function open(session) {
   $('main').setAttribute('aria-busy', 'true');
-  try { trouble(null); accept(await api(session ? `state?session=${encodeURIComponent(session)}` : 'state')); if (session) announce(); }
-  catch (e) { trouble(e.message); $('main').removeAttribute('aria-busy'); if (!state) $('headline').textContent = 'This session didn’t open'; else $('session').value = state.key; }
+  try { trouble(null); accept(await api(session ? `state?session=${encodeURIComponent(session)}` : 'state')); }
+  catch (e) { trouble(e.message); if (!state) $('headline').textContent = 'This session didn’t open'; }
+  $('main').removeAttribute('aria-busy');
+}
+
+/* ---------- Which view: one session, or all of them ---------- */
+
+async function go(moved) {
+  const [mine, to = ''] = location.hash.slice(1).split('/').map(decodeURIComponent), all = to === 'all', from = state?.key;
+  if (mine !== key) return location.reload();
+  $('main').hidden = all; $('all').hidden = !all;
+  if (moved) scrollTo(0, 0);
+  if (all) { if (moved) $('all-headline').focus({ preventScroll: true }); await showAll(moved && from); } else { await open(to); if (moved) { $('headline').focus({ preventScroll: true }); say(`${$('headline').textContent} ${$('summary').textContent}`); } }
+  $('where').hidden = all || !state;
+  $('to-all').hidden = all || !state?.others;
 }
 
 addEventListener('resize', settle);
-$('session').addEventListener('change', (e) => open(e.target.value));
+addEventListener('hashchange', () => go(true));
+$('to-all').href = link('all');
 $('close-other').addEventListener('click', () => $('other').close());
 $('copy-prompt').addEventListener('click', async (e) => { const b = e.currentTarget; try { copy((await api(`prompt?session=${encodeURIComponent(state.key)}`)).prompt, b, 'Prompt copied.'); } catch (x) { $('answer-error').textContent = x.message; } });
 $('read-answer').addEventListener('click', async () => {
@@ -296,9 +273,9 @@ $('read-answer').addEventListener('click', async () => {
   catch (e) { $('answer-error').textContent = e.message; }
 });
 document.addEventListener('keydown', (e) => {
-  if (!state?.cards.length || e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('other').open || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (!state?.cards.length || $('main').hidden || e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('other').open || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
   const act = { k: () => decide('keep'), u: () => decide('undo'), w: () => decide('why'), arrowright: () => step(1), arrowleft: () => step(-1), c: () => $('copy-reply')?.click() }[e.key.toLowerCase()];
   if (act) { e.preventDefault(); act(); }
 });
 
-if (key) open(); else { trouble('This link is missing its key. Open the full link from your terminal.'); $('headline').textContent = 'This session didn’t open'; $('main').removeAttribute('aria-busy'); }
+if (key) go(); else { trouble('This link is missing its key. Open the full link from your terminal.'); $('headline').textContent = 'This session didn’t open'; $('main').removeAttribute('aria-busy'); }

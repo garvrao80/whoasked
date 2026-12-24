@@ -4,19 +4,20 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { advice, FILES } from './advice.mjs';
 import { ask, check, findCli, parseReply, prompt } from './deep.mjs';
 import { findCalls, order } from './find.mjs';
 import { base } from './paths.mjs';
+import { AGENTS } from './print.mjs';
 import { redact } from './redact.mjs';
 import { reply } from './reply.mjs';
 import { load } from './sessions.mjs';
 import { recall, remember } from './store.mjs';
+import { book, keyOf, tally } from './tally.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
-const PAGES = { '/': 'index.html', '/app.css': 'app.css', '/app.js': 'app.js', '/picture.js': 'picture.js', '/archivo.woff2': 'archivo.woff2', '/icon.svg': 'icon.svg' };
-export const AGENTS = { claude: 'Claude Code', codex: 'Codex' };
-const keyOf = (s) => `${s.agent}:${s.id}`;
+const PAGES = { '/': 'index.html', ...Object.fromEntries(['app.css', 'app.js', 'all.js', 'kit.js', 'picture.js', 'archivo.woff2', 'icon.svg'].map((f) => [`/${f}`, f])) };
 
 // Everything known about one session: what the log shows, what the deeper pass added, what you decided.
 export function review(session, home) {
@@ -26,27 +27,43 @@ export function review(session, home) {
   return { session, ctx, memory, cards: order([...cards, ...extra]) };
 }
 
-export function serve({ home, sessions, unread = [], first, model, port = 0 }) {
+// look finds the sessions again, so one that started after the page opened turns up too.
+export function serve({ home, sessions, unread = [], look, first, model, port = 0 }) {
   const token = crypto.randomBytes(18).toString('base64url');
   const jobs = new Map(), clis = {};
+  let counting = null;
   const cli = (a) => (clis[a] ??= Boolean(findCli(a)));
-  const find = (key) => sessions.find((s) => keyOf(s) === key) ?? null;
+  const find = (key) => [first, ...sessions].find((s) => keyOf(s) === key) ?? null;
   const fresh = (log) => { let at = log.at; if (!log.demo) { try { at = fs.statSync(log.file).mtimeMs; } catch { /* keep what we knew */ } } const s = load({ ...log, at }); if (log.demo) { s.demo = true; } return s; };
 
+  // What to send back now, and what to write down for next time.
+  const answer = (s, cards, verdicts) => ({ reply: reply(cards, verdicts), rules: { file: FILES[s.agent], lines: advice(cards.filter((c) => ['undo', 'why'].includes(verdicts[c.id]))) } });
   const describe = (r) => {
     const { session: s, memory } = r, job = jobs.get(keyOf(s));
     const other = s.agent === 'claude' ? 'codex' : 'claude';
     return {
-      demo: Boolean(s.demo), agent: AGENTS[s.agent], key: keyOf(s),
+      demo: Boolean(s.demo), agent: AGENTS[s.agent], key: keyOf(s), others: sessions.length > 1,
       title: redact(s.title), folder: base(s.cwd), at: s.at, steps: s.steps.length,
       resume: s.demo ? null : s.agent === 'claude' ? `claude --resume ${s.id}` : `codex resume ${s.id}`,
-      cards: r.cards, verdicts: memory.verdicts, reply: reply(r.cards, memory.verdicts),
+      cards: r.cards, verdicts: memory.verdicts, ...answer(s, r.cards, memory.verdicts),
       deep: {
         status: job?.status ?? (memory.deep ? 'done' : 'idle'), error: job?.error ?? null, since: job?.since ?? null,
         by: job?.by ?? memory.deep?.by ?? null, added: memory.deep?.cards.length ?? 0, dropped: memory.deep?.dropped ?? 0, steps: memory.deep?.steps ?? 0,
         with: s.demo ? 'claude' : cli(s.agent) ? s.agent : cli(other) ? other : null,
       },
-      sessions: sessions.map((x) => ({ key: keyOf(x), title: redact(x.title) || 'Untitled', folder: base(x.cwd) || 'No folder', agent: AGENTS[x.agent], at: x.at })),
+    };
+  };
+  const everything = (again) => {
+    if (again && look) {
+      const was = JSON.stringify(sessions.map((s) => [keyOf(s), s.at]));
+      ({ sessions, unread } = look());
+      if (counting && was !== JSON.stringify(sessions.map((s) => [keyOf(s), s.at]))) { counting.stop(); counting = null; }
+    }
+    counting ??= tally(sessions, home);
+    const { rows, cards, read } = book(sessions, counting.counts);
+    return {
+      read, total: sessions.length, cards, rules: { file: [...new Set(rows.filter((r) => r.cards?.length).map((r) => FILES[r.session.agent]))].join(' or '), lines: advice(cards.filter((c) => c.verdict !== 'keep')) },
+      sessions: rows.map(({ session: s, cards: c, why }) => ({ key: keyOf(s), title: redact(s.title) || 'Untitled', folder: base(s.cwd), agent: AGENTS[s.agent], at: s.at, cards: c, why })),
       unread: unread.map((u) => ({ file: base(u.file), why: u.why })),
     };
   };
@@ -88,9 +105,11 @@ export function serve({ home, sessions, unread = [], first, model, port = 0 }) {
         for await (const c of req) { size += c.length; if (size > 2e6) return send(413, { error: 'That is too long.' }); parts.push(c); }
         try { body = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}'); } catch { return send(400, { error: 'That request wasn’t readable.' }); }
       }
-      const log = find(url.searchParams.get('session') ?? body.session ?? keyOf(first));
+      if (req.method === 'GET' && url.pathname === '/api/sessions') return send(200, everything(url.searchParams.has('again')));
+      const log = find(url.searchParams.get('session') || body.session || keyOf(first));
       if (!log) return send(404, { error: 'That session isn’t on this computer any more.' });
       const session = fresh(log), r = review(session, home);
+      if (!session.demo) counting?.update(session, r.cards.filter((c) => c.source === 'log'));
       const route = `${req.method} ${url.pathname}`;
 
       if (route === 'GET /api/state') return send(200, describe(r));
@@ -100,7 +119,7 @@ export function serve({ home, sessions, unread = [], first, model, port = 0 }) {
         const verdicts = { ...r.memory.verdicts };
         if (body.verdict) verdicts[body.id] = body.verdict; else delete verdicts[body.id];
         remember(session, { ...r.memory, verdicts });
-        return send(200, { verdicts, reply: reply(r.cards, verdicts) });
+        return send(200, { verdicts, ...answer(session, r.cards, verdicts) });
       }
       if (route === 'POST /api/deeper') { const by = session.demo ? 'claude' : AGENTS[body.with] ? body.with : session.agent; deeper(session, r, by); return send(200, describe(review(session, home))); }
       if (route === 'POST /api/stop') { jobs.get(keyOf(session))?.cancel?.(); jobs.delete(keyOf(session)); return send(200, describe(r)); }
@@ -112,7 +131,7 @@ export function serve({ home, sessions, unread = [], first, model, port = 0 }) {
       return send(404, { error: 'Nothing here.' });
     } catch (e) { if (!res.headersSent) send(500, { error: `Something went wrong while reading this session: ${redact(e.message)}` }); else res.end(); }
   });
-  const close = () => { for (const j of jobs.values()) j.cancel?.(); server.close(); server.closeAllConnections?.(); };
+  const close = () => { for (const j of jobs.values()) j.cancel?.(); counting?.stop(); server.close(); server.closeAllConnections?.(); };
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}/#${token}`, port: server.address().port, token, close }));

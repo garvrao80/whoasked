@@ -11,7 +11,7 @@
     "src"
   ],
   "scripts": {
-    "test": "node --test test/find.test.mjs test/sessions.test.mjs test/deep.test.mjs test/app.test.mjs",
+    "test": "node --test test/words.test.mjs test/house.test.mjs test/find.test.mjs test/sessions.test.mjs test/deep.test.mjs test/app.test.mjs",
     "demo": "node bin/whoasked.mjs --demo"
   },
   "engines": {

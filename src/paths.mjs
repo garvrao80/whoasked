@@ -24,7 +24,17 @@ export function fromFileUrl(url) {
   } catch { return url; }
 }
 
-const flat = (f) => { const s = slash(f).replace(/\/+$/, ''); return /^[A-Za-z]:/.test(s) ? s.toLowerCase() : s; };
+const flats = new Map();
+const flat = (f) => {
+  let s = flats.get(f);
+  if (s === undefined) {
+    s = slash(f).replace(/\/+$/, '');
+    if (/^[A-Za-z]:/.test(s)) s = s.toLowerCase();
+    if (flats.size > 20_000) flats.clear();
+    flats.set(f, s);
+  }
+  return s;
+};
 export const same = (a, b) => flat(a) === flat(b);
 export const inside = (dir, file) => Boolean(dir) && (flat(file) + '/').startsWith(flat(dir) + '/');
 export const relative = (dir, file) => slash(file).slice(slash(dir).replace(/\/+$/, '').length + 1);
