@@ -11,8 +11,9 @@
     "src"
   ],
   "scripts": {
-    "test": "node --test test/words.test.mjs test/house.test.mjs test/find.test.mjs test/sessions.test.mjs test/deep.test.mjs test/app.test.mjs test/hook.test.mjs",
-    "demo": "node bin/whoasked.mjs --demo"
+    "test": "node --test test/words.test.mjs test/house.test.mjs test/find.test.mjs test/sessions.test.mjs test/deep.test.mjs test/app.test.mjs test/hook.test.mjs test/site.test.mjs",
+    "demo": "node bin/whoasked.mjs --demo",
+    "site": "node scripts/site.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -22,7 +23,9 @@
     "codex",
     "ai-agents",
     "coding-agent",
+    "agents",
     "code-review",
+    "transparency",
     "cli"
   ],
   "license": "MIT",

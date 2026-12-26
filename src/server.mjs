@@ -17,7 +17,7 @@ import { book, keyOf, tally } from './tally.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
-const PAGES = { '/': 'index.html', ...Object.fromEntries(['app.css', 'app.js', 'all.js', 'kit.js', 'picture.js', 'archivo.woff2', 'icon.svg'].map((f) => [`/${f}`, f])) };
+const PAGES = { '/': 'index.html', ...Object.fromEntries(['app.css', 'app.js', 'all.js', 'kit.js', 'picture.js', 'archivo.woff2', 'icon.svg', 'asleep.svg', 'signed.svg'].map((f) => [`/${f}`, f])) };
 
 // Everything known about one session: what the log shows, what the deeper pass added, what you decided.
 export function review(session, home) {

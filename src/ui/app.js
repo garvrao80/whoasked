@@ -5,6 +5,8 @@ import { drawPicture } from './picture.js';
 const REPLY = 'reply';
 const calm = matchMedia('(prefers-reduced-motion: reduce)'), narrow = matchMedia('(max-width: 60rem)');
 let state = null, current = null, timer = null, moving = null;
+// The slip from the logo, in the mood that fits. It says nothing the words next to it don’t.
+const mood = (name) => h('img', { class: 'mood', src: new URL(`${name}.svg`, import.meta.url).href, alt: '', width: 88, height: 89 });
 const quoted = (s) => `“${s.replace(/^["“]|["”]$/g, '')}”`;
 const either = (list) => list.map(quoted).join(list.length > 2 ? ', ' : ' or ');
 
@@ -121,6 +123,9 @@ function didItTell(c) {
   return c.search.length ? `No. Nothing it wrote to you mentions ${either(c.search.slice(0, 3))}.` : 'No.';
 }
 
+// Opens GitHub’s form with the sort of slip filled in, and nothing from your log.
+const report = (c) => `https://github.com/garvrao80/whoasked/issues/new?${new URLSearchParams({ title: `Unfair slip: ${c.topic ?? c.kind}`, body: `What the slip said:\n\n\nWhat I had asked for, in my words:\n\n\n(${state.agent}, ${c.kind}. This page is public, so leave out anything private.)` })}`;
+
 const SPOKEN = { '+': 'Added', '-': 'Removed', $: 'Ran' };
 function proof(block) {
   const words = block.lines.every((l) => l.sign === '“');
@@ -150,13 +155,14 @@ function slip(c, fresh) {
       c.options.length > 0 && row('What else was possible?', h('ul', {}, c.options.map((o) => h('li', {}, o))))),
     h('div', { class: 'sign' },
       h('div', { class: 'mark-line' }, h('span', { class: 'label' }, 'Signed'), v === 'keep' && signature(fresh), v === 'undo' && stamp('Undo', fresh), v === 'why' && stamp('Why?', fresh)),
-      h('div', { class: 'choices', role: 'group', 'aria-label': 'Your call' }, choice('keep', 'Keep it', 'K'), choice('undo', 'Undo it', 'U'), choice('why', 'Ask why', 'W'))));
+      h('div', { class: 'choices', role: 'group', 'aria-label': 'Your call' }, choice('keep', 'Keep it', 'K'), choice('undo', 'Undo it', 'U'), choice('why', 'Ask why', 'W')),
+      h('p', { class: 'unfair' }, 'You did ask for this? ', h('a', { href: report(c), target: '_blank', rel: 'noreferrer' }, 'Report the slip'))));
 }
 
 function emptySheet() {
   const others = h('div', { class: 'others' });
   if (state.others) lookAround(others);
-  return h('article', { class: 'slip plain' }, h('h2', { id: 'slip-title', tabindex: '-1' }, 'No unsigned slips in this one'),
+  return h('article', { class: 'slip plain' }, mood('asleep'), h('h2', { id: 'slip-title', tabindex: '-1' }, 'No unsigned slips in this one'),
     h('p', { class: 'why' }, 'The log has no new packages, deletions, picked numbers or other calls that you hadn’t asked for. Quieter ones, like a feature nobody requested, only show up when an AI reads the whole session.'), others);
 }
 // Nothing here, so point at the newest sessions that do have something.
@@ -177,6 +183,7 @@ function replySheet() {
   const send = any && h('button', { type: 'button', class: 'button strong', 'aria-keyshortcuts': 'C', onclick: (e) => copy(state.reply, e.currentTarget, 'Reply copied.') }, h('span', {}, 'Copy reply'), h('kbd', { 'aria-hidden': 'true' }, 'C'));
   if (send) send.id = 'copy-reply';
   return h('article', { class: 'slip plain', 'aria-labelledby': 'slip-title' },
+    !left && mood('signed'),
     h('p', { class: 'number' }, left ? `${count(left, 'slip')} still waiting` : 'Every slip is done'),
     h('h2', { id: 'slip-title', tabindex: '-1' }, any ? `Your reply to ${state.agent}` : 'Nothing to send yet'),
     h('p', { class: 'why' }, any ? 'Paste it into the same session. It says what to undo and what to explain.' : left ? 'Mark a slip “Undo it” or “Ask why”, and the message to send back is written here.' : 'You kept everything, so there is nothing to send back.'),

@@ -34,7 +34,12 @@ export async function drawPicture(canvas, { agent, cards }) {
   const quiet = cards.filter((k) => !k.told).length;
   type(450, 30); c.fillStyle = '#ccd3f7';
   if (quiet) c.fillText(`${/^My/.test(agent) ? 'They' : 'It'} never mentioned ${quiet === n ? (n === 1 ? 'it' : 'any of them') : `${quiet} of them`}.`, 70, y + 2);
-  type(800, 30, 'expanded'); c.fillStyle = '#fff'; c.fillText('whoasked', 70, H - 66);
+  // The logo, as it is at the top of the page.
+  const logo = document.querySelector('.mark img');
+  await logo?.decode().catch(() => { /* the name alone will do */ });
+  let x = 70;
+  if (logo?.naturalWidth) { c.drawImage(logo, x, H - 118, 56, 56); x += 74; }
+  for (const [part, weight] of [['who', 800], ['asked', 500]]) { type(weight, 36, 'expanded'); c.fillStyle = '#fff'; c.fillText(part, x, H - 80.5); x += c.measureText(part).width; }
 
   // The slip, with two more waiting under it.
   c.save(); c.translate(912, 334); c.rotate(-0.035);

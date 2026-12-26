@@ -1,0 +1,46 @@
+/* What the website adds around the tool's own page. Colours, slips and buttons come from ui/app.css. */
+html { scroll-behavior: smooth; }
+.bar .row { flex-wrap: nowrap; }
+.bar .button.strong { color: var(--ink); background: var(--canary); border-color: var(--canary); }
+.bar .button.strong:hover { background: #fff0ad; border-color: #fff0ad; }
+
+.intro { display: flex; align-items: center; gap: 1rem 3rem; max-width: 78rem; margin-inline: auto; padding-block: .75rem 1rem; }
+.intro > p:first-child { max-width: 62ch; font-size: 1.125rem; text-wrap: pretty; }
+
+.part { display: grid; grid-template-columns: minmax(18rem, 25rem) minmax(0, 1fr); gap: 2rem clamp(2rem, 5vw, 5rem); align-items: start; max-width: 78rem; margin-inline: auto; padding-block: 4rem; border-top: 1.5px dotted var(--carbon-line); }
+.big { font-size: clamp(2.125rem, 1.4rem + 2vw, 2.875rem); font-weight: 780; font-stretch: 116%; line-height: 1.04; letter-spacing: -.015em; text-wrap: balance; }
+.part > div > p { margin-top: 1rem; max-width: 40ch; color: var(--on-carbon-soft); font-size: 1.0625rem; text-wrap: pretty; }
+.part > div a, footer a { color: var(--on-carbon); text-underline-offset: .2em; }
+.slip h3 { margin-top: .25rem; font-size: clamp(1.5rem, 1.15rem + 1.2vw, 2.125rem); font-weight: 740; font-stretch: 110%; line-height: 1.12; letter-spacing: -.01em; text-wrap: balance; }
+#small-print .slip a { color: inherit; font-weight: 600; text-underline-offset: .2em; }
+
+/* The slip from the logo. Its eyes follow you until you sign. */
+#face { display: block; width: 11rem; margin-top: 2.5rem; overflow: visible; }
+#face .eyes { transition: transform .12s ease-out; }
+#face .signed, #face[data-signed] .asking { display: none; }
+#face[data-signed] .signed { display: inline; }
+
+#permission .form > div, #small-print .form > div { grid-template-columns: 13rem 1fr; }
+#permission .sign .row { align-items: center; margin-top: 1.25rem; }
+#permission .signature[hidden] { display: none; }
+
+#small-print .form { margin-top: 0; }
+#small-print dd > * + * { margin-top: .75rem; }
+#small-print dd .to { margin-top: 1rem; font-weight: 600; }
+#small-print dd pre { margin-top: .375rem; padding: .625rem .875rem; font: 400 .875rem/1.6 var(--code); background: color-mix(in srgb, var(--ink) 7%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
+#small-print code { font: .9375em var(--code); }
+
+footer { max-width: 78rem; margin-inline: auto; padding-block: 2rem 3rem; border-top: 1.5px dotted var(--carbon-line); color: var(--on-carbon-soft); }
+
+@media (max-width: 60rem) {
+  .intro { flex-wrap: wrap; }
+  .intro .where { flex: 1 1 100%; text-align: left; }
+  .part { grid-template-columns: minmax(0, 1fr); padding-block: 3rem; }
+  .part > div > p { max-width: 56ch; }
+  #face { width: 8rem; margin-top: 1.5rem; }
+}
+@media (max-width: 40rem) {
+  .bar { flex-wrap: nowrap; } .bar .button.strong { display: none; }
+  #permission .form > div, #small-print .form > div { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

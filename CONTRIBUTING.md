@@ -10,7 +10,7 @@ The one rule for everything it finds: **it would rather miss a call than accuse 
 
 ## The best thing you can send
 
-A slip that was wrong, or a call it missed. [Open an issue](../../issues/new) with the two sentences involved: what you typed, and what the agent did or said. Leave out anything private. A made-up version that goes wrong the same way is just as good.
+A slip that was wrong, or a call it missed. Press **Report the slip** on it, or [open an issue](../../issues/new), with the two sentences involved: what you typed, and what the agent did or said. Leave out anything private. A made-up version that goes wrong the same way is just as good.
 
 ## Where things are
 
@@ -24,6 +24,9 @@ A slip that was wrong, or a call it missed. [Open an issue](../../issues/new) wi
 | `src/deep.mjs` | the prompt for **Look deeper**, and the check of every quote in the reply |
 | `src/hook.mjs`, `hooks/`, `skills/`, `.claude-plugin/` | the plugin for Claude Code and Codex |
 | `src/server.mjs`, `src/ui/` | the page |
+| `src/demo.mjs`, `src/demo/` | the made-up session behind `--demo` and the website |
+| `docs/` | the website. After you change the page or a find, run `npm run site` to bring it up to date. A test reminds you |
+| `docs/brand/` | the logo |
 
 ## Adding a find
 

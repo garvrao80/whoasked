@@ -1,8 +1,19 @@
-# whoasked
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/garvrao80/whoasked/main/docs/brand/logo-white.png">
+    <img src="https://raw.githubusercontent.com/garvrao80/whoasked/main/docs/brand/logo.png" alt="whoasked" width="380">
+  </picture>
+</h1>
 
 Your coding agent made 12 calls. Who asked?
 
 [![Tests](https://github.com/garvrao80/whoasked/actions/workflows/test.yml/badge.svg)](https://github.com/garvrao80/whoasked/actions/workflows/test.yml)
+
+**[Try it in your browser](https://garvrao80.github.io/whoasked/)** on a made-up session, or run it on your own:
+
+```bash
+npx github:garvrao80/whoasked
+```
 
 ![Someone going through a pile of yellow permission slips. The first says “Committed to git” and “You said not to: Never commit without asking me”, and gets stamped Undo. Others are signed or stamped Why. At the end there is a reply to paste back.](docs/demo.gif)
 
@@ -96,7 +107,7 @@ Some calls don’t show up as a pattern, such as a feature nobody wanted or a re
 
 - It only reads your logs. It never changes them, and it never touches your code.
 - The page runs on your computer and can’t be reached from anywhere else.
-- Nothing is sent anywhere unless you press **Look deeper**. Things that look like keys or passwords are hidden first.
+- Nothing is sent anywhere unless you press **Look deeper**. Then your own agent reads the session, and things that look like keys or passwords are hidden first.
 - If you type “who asked?” in a session, the list of calls becomes part of that chat, like anything else your agent runs.
 - Your decisions and the counts for the list of sessions are kept in `~/.whoasked`. Delete the folder to forget them.
 - The picture you can share has the counts only.
@@ -105,7 +116,7 @@ Some calls don’t show up as a pattern, such as a feature nobody wanted or a re
 
 - On Windows, PowerShell may refuse to run `npx` because “running scripts is disabled”. Type `npx.cmd` instead.
 - If you pressed “Allow” on something the agent wanted to do, the log doesn’t always say so. It can still turn up as a slip.
-- It matches words, so an unusual way of asking can slip past it. If something is shown that you did ask for, please [say so](../../issues/new) with the two sentences involved.
+- It matches words, so an unusual way of asking can slip past it. If something is shown that you did ask for, press **Report the slip** on it. That opens a form on GitHub with the sort of slip filled in, and nothing from your log.
 - In the Codex app, a chat without a project works in a scratch folder. What it leaves loose in there isn’t counted. The projects it opens or clones are.
 - It reads logs on this computer. A session that ran in the cloud, or in an ordinary chat, leaves nothing here to read.
 - Neither app documents its log format, so an update can break the reading of it.
@@ -124,8 +135,10 @@ Add any of these to the command above.
 
 ## Work on it
 
-There are no dependencies and no build step. `npm test` runs the tests and `npm run demo` opens the made-up session. [CONTRIBUTING.md](CONTRIBUTING.md) shows where things are and how to add a find.
+There are no dependencies and no build step. `npm test` runs the tests and `npm run demo` opens the made-up session. `npm run site` puts the page on the website after you change it. [CONTRIBUTING.md](CONTRIBUTING.md) shows where things are and how to add a find.
 
 Also worth a look: [you-decided](https://github.com/keemgdeok/you-decided) goes the other way and reports the decisions *you* made in the chat.
+
+It is not connected to Anthropic or OpenAI.
 
 [MIT](LICENSE). The typeface is [Archivo](https://github.com/Omnibus-Type/Archivo), under the [Open Font License](src/ui/archivo-LICENSE.txt).

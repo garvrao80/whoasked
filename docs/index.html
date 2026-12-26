@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>whoasked: see what your coding agent decided without asking you</title>
+  <meta name="description" content="whoasked goes through the log your coding agent keeps and shows you each decision it made without asking. For Claude Code and Codex. Free, open source, and it runs on your computer.">
+  <link rel="canonical" href="https://garvrao80.github.io/whoasked/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://garvrao80.github.io/whoasked/">
+  <meta property="og:title" content="Your coding agent made 12 calls. Who asked?">
+  <meta property="og:description" content="See each decision Claude Code or Codex made without asking you. Keep it, undo it, or ask why.">
+  <meta property="og:image" content="https://garvrao80.github.io/whoasked/picture.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="A yellow slip with a raised eyebrow, next to the words: Your coding agent made 12 calls. Who asked?">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#2b3990">
+  <link rel="icon" href="ui/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="brand/icon.png">
+  <link rel="preload" href="ui/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="ui/app.css">
+  <link rel="stylesheet" href="site.css">
+  <script type="module" src="site.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <span class="mark"><img src="ui/icon.svg" alt="" width="32" height="32"><span><b>who</b>asked</span></span>
+    <div class="row">
+      <a class="button strong" href="#yours">Try it on yours</a>
+      <a class="button" href="https://github.com/garvrao80/whoasked">GitHub</a>
+    </div>
+  </header>
+
+  <section class="intro" aria-label="About this page">
+    <p>whoasked goes through the log your coding agent keeps, and hands you each decision it made without asking. This session is made up, so press anything.</p>
+    <p id="where" class="where" hidden></p>
+    <a id="to-all" hidden></a>
+  </section>
+
+  <!-- The tool’s own page, put here by scripts/site.mjs -->
+  <p id="alert" class="alert" role="alert" hidden></p>
+  <main id="main" aria-busy="true">
+    <div class="head">
+      <h1 id="headline" tabindex="-1">Reading your session</h1>
+      <p id="summary" class="summary"></p>
+    </div>
+    <section id="desk" class="desk" aria-label="Current slip"></section>
+    <div class="rest">
+      <nav id="pile" aria-label="Slips"></nav>
+      <section id="deeper" class="deeper" aria-live="polite"></section>
+    </div>
+  </main>
+  <main id="all" aria-busy="true" hidden>
+    <div class="head">
+      <h1 id="all-headline" tabindex="-1">Reading your sessions</h1>
+      <p id="all-summary" class="summary"></p>
+    </div>
+    <section id="book" class="desk" aria-label="Sessions"></section>
+    <div id="all-rest" class="rest"></div>
+  </main>
+  <p id="status" class="sr" role="status"></p>
+
+  <dialog id="other" aria-labelledby="other-title">
+    <h2 id="other-title">Use any AI</h2>
+    <ol>
+      <li>
+        <p>Copy the prompt and paste it into an AI chat. It holds this whole session. Things that look like passwords or keys are hidden, but give it a look before you send it.</p>
+        <button type="button" id="copy-prompt" class="button">Copy prompt</button>
+      </li>
+      <li>
+        <label for="answer">Paste its whole reply here</label>
+        <textarea id="answer" rows="7" spellcheck="false" aria-describedby="answer-error"></textarea>
+        <p id="answer-error" class="field-error" role="alert"></p>
+      </li>
+    </ol>
+    <div class="row">
+      <button type="button" id="read-answer" class="button strong">Read the reply</button>
+      <button type="button" id="close-other" class="button">Close</button>
+    </div>
+  </dialog>
+  <!-- End of it -->
+
+  <section class="part" id="yours" aria-labelledby="yours-title">
+    <div>
+      <h2 id="yours-title" class="big">Now try it on yours</h2>
+      <p>It works with Claude Code and Codex, on their command lines and in their apps. You need <a href="https://nodejs.org">Node</a> 20 or newer.</p>
+      <svg id="face" viewBox="0 0 200 203" aria-hidden="true">
+        <path d="M19 18H199V202H19Z" fill="#bfa94c"/><path d="M10 9H190V193H10Z" fill="#ddc565"/>
+        <path d="M1 0H10A9 9 0 0 0 28 0H46A9 9 0 0 0 64 0H82A9 9 0 0 0 100 0H118A9 9 0 0 0 136 0H154A9 9 0 0 0 172 0H181V184H1Z" fill="#ffe680"/>
+        <g class="asking" fill="none" stroke="#181f5c" stroke-width="20">
+          <path d="M105 53A25 25 0 1 1 151.65 65.5C142.82 80.8 130 81.17 130 94"/><path d="M24 88H82"/>
+          <g class="eyes" fill="#181f5c" stroke="none"><circle cx="54" cy="118" r="15"/><circle cx="130" cy="118" r="15"/></g>
+          <path d="M24 156H161" stroke-width="13"/>
+        </g>
+        <g class="signed" fill="none" stroke="#181f5c" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M31 91A23 23 0 0 1 77 91M107 91A23 23 0 0 1 153 91" stroke-width="17" stroke-linecap="butt"/><path d="M24 162H161" stroke-width="7" stroke-linecap="butt"/>
+          <path d="M22 152C31 124 43 115 42 131c-1 13-14 30-15 23-1-8 25-27 32-25 6 2-7 21 0 22 8 1 15-19 22-18 5 1-3 14 3 15 7 1 13-12 19-11 6 0 2 9 9 9 11 0 21-8 46-13" stroke-width="7.5"/>
+        </g>
+      </svg>
+    </div>
+    <article class="slip" id="permission">
+      <p class="number">Slip 1 of 1</p>
+      <h3>Let whoasked read your agent’s logs</h3>
+      <p class="why">They are already on your computer. It never changes them, and it never touches your code.</p>
+      <figure class="proof"><pre><span class="line"><i aria-hidden="true">$</i><span id="command">npx github:garvrao80/whoasked</span></span></pre></figure>
+      <dl class="form">
+        <div><dt>Did you ask?</dt><dd>Not yet. So this time, we’re asking.</dd></div>
+        <div><dt>What leaves your computer?</dt><dd>Nothing, unless you press “Look deeper”. Then your own agent reads the session, on your own plan.</dd></div>
+      </dl>
+      <div class="sign">
+        <div class="mark-line"><span class="label">Signed</span><svg class="signature" viewBox="0 0 150 52" aria-hidden="true" hidden><path pathLength="1" d="M6 41C15 13 27 4 26 20c-1 13-14 30-15 23-1-8 25-27 32-25 6 2-7 21 0 22 8 1 15-19 22-18 5 1-3 14 3 15 7 1 13-12 19-11 6 0 2 9 9 9 11 0 21-8 46-13"/></svg></div>
+        <div class="row"><button type="button" class="button strong" id="sign">Sign and copy the command</button><p id="signed" role="status"></p></div>
+      </div>
+    </article>
+  </section>
+
+  <section class="part" id="small-print" aria-labelledby="print-title">
+    <div>
+      <h2 id="print-title" class="big">The small print</h2>
+      <p>Everything it does is on <a href="https://github.com/garvrao80/whoasked">GitHub</a>, in plain JavaScript with nothing to install and no build step.</p>
+    </div>
+    <article class="slip plain">
+      <dl class="form">
+        <div><dt>What does it find?</dt><dd>Commits, pushes, packages, deleted files, changed or skipped tests, default secrets, made-up claims, hidden errors, numbers you never gave, and anything that breaks a rule in your <code>CLAUDE.md</code> or <code>AGENTS.md</code>. <a href="https://github.com/garvrao80/whoasked#what-it-finds">The whole list</a></dd></div>
+        <div><dt>How does it know I didn’t ask?</dt><dd>It reads what you typed. If you brought something up, or the agent proposed it and you answered first, it isn’t shown. If you ruled it out, it goes on top, with your own words next to it.</dd></div>
+        <div><dt>Can it get one wrong?</dt><dd>Yes. It matches words, so an unusual way of asking can slip past it. It would rather miss a call than accuse your agent of one it didn’t make. <a href="https://github.com/garvrao80/whoasked/issues/new?title=Unfair%20slip%3A%20&amp;body=What%20the%20slip%20said%3A%0A%0AWhat%20I%20had%20asked%20for%2C%20in%20my%20words%3A%0A">Report an unfair one</a></dd></div>
+        <div><dt>Does it use AI?</dt><dd>No, so it costs nothing and takes a moment. The deeper look is optional: your own Claude Code or Codex reads the session for quieter calls, and has to quote the log for each one.</dd></div>
+        <div><dt>Can it stay on?</dt><dd>
+          <p>Yes, as a plugin. When your agent finishes and left something out, it says so right there. Type “who asked?” to go through them.</p>
+          <p class="to">Inside Claude Code:</p>
+          <pre>/plugin install whoasked --marketplace garvrao80/whoasked</pre>
+          <p class="to">For Codex, in a terminal:</p>
+          <pre>codex plugin marketplace add garvrao80/whoasked
+codex plugin add whoasked@whoasked</pre>
+        </dd></div>
+        <div><dt>What does it cost?</dt><dd>Nothing. It is open source, under the MIT licence.</dd></div>
+      </dl>
+    </article>
+  </section>
+
+  <footer>
+    <p>Made by <a href="https://github.com/garvrao80">Garv Rao</a>. Not connected to Anthropic or OpenAI. This website has no trackers.</p>
+  </footer>
+  <noscript><p class="alert">The demo needs JavaScript. You can watch it instead: <a href="demo.gif">demo.gif</a></p></noscript>
+</body>
+</html>

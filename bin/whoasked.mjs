@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { demo } from '../src/demo.mjs';
 import { unheard } from '../src/hook.mjs';
 import { inside, same } from '../src/paths.mjs';
 import { AGENTS, allSessions, bold, dim, many, notice, oneSession } from '../src/print.mjs';
@@ -46,7 +47,6 @@ async function main() {
   if (!Number.isInteger(port) || port < 0 || port > 65535) stop(`${args.port} isn't a port number.`);
 
   const home = os.homedir(), look = args.demo ? undefined : () => overview(home);
-  const demo = { agent: 'claude', id: 'demo', file: path.join(here, '..', 'src', 'demo', 'session.jsonl'), at: Date.parse('2026-12-24T12:00:00Z'), cwd: '/home/asha/corner-shop', title: 'Add login to my shop, and a page where customers can see their past orders.', demo: true };
   const { sessions, unread } = look?.() ?? { sessions: [demo], unread: [] };
   if (!sessions.length) {
     stop(`I found no Claude Code or Codex sessions with any work in them on this computer.

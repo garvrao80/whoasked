@@ -1,5 +1,5 @@
 /* Carbonless form paper: white, canary, pink and goldenrod sheets on carbon blue. */
-@font-face { font-family: Archivo; src: url("/archivo.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+@font-face { font-family: Archivo; src: url("archivo.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
 
 :root {
   --carbon: #2b3990; --carbon-line: #5563ba; --on-carbon: #fff; --on-carbon-soft: #ccd3f7;
@@ -22,7 +22,9 @@ button { cursor: pointer; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; min-height: 4.5rem; max-width: 78rem; margin-inline: auto; }
-.mark { font-weight: 800; font-stretch: 118%; font-size: 1.125rem; }
+.mark { display: inline-flex; align-items: center; gap: .625rem; font-weight: 500; font-stretch: 118%; font-size: 1.25rem; }
+.mark b { font-weight: 800; }
+.mark img { display: block; width: 2rem; height: 2rem; }
 .where { display: grid; flex: 1; min-width: 0; text-align: right; line-height: 1.35; }
 .where > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .where b { font-weight: 600; }
@@ -84,6 +86,7 @@ a.button { text-decoration: none; }
 .slip[data-verdict=undo] { --paper: var(--pink); }
 .slip[data-verdict=why] { --paper: var(--golden); }
 .slip.plain { --paper: var(--bond); }
+.slip .mood { float: right; width: 5.5rem; height: auto; margin: 0 0 1rem 1.5rem; }
 .slip .number { font-size: .9375rem; color: var(--ink-soft); }
 .slip h2 { margin-top: .25rem; font-size: clamp(1.5rem, 1.15rem + 1.2vw, 2.125rem); font-weight: 740; font-stretch: 110%; line-height: 1.12; letter-spacing: -.01em; text-wrap: balance; overflow-wrap: anywhere; }
 .slip h2:focus { outline: 0; }
@@ -115,6 +118,8 @@ a.button { text-decoration: none; }
 .choices button:active { translate: 0 1px; }
 .choices [value=keep] { --sheet: var(--bond); } .choices [value=undo] { --sheet: var(--pink); } .choices [value=why] { --sheet: var(--golden); }
 .choices [aria-pressed=true] { color: #fff; background: var(--ink); }
+.unfair { margin-top: 1rem; font-size: .9375rem; color: var(--ink-soft); }
+.unfair a { color: inherit; text-underline-offset: .2em; }
 kbd { min-width: 1.5rem; padding: 0 .3125rem; font: 600 .8125rem/1.375rem Archivo, system-ui, sans-serif; text-align: center; border: 1px solid color-mix(in srgb, currentColor 50%, transparent); border-radius: 3px; }
 @media (hover: none) { kbd { display: none; } }
 
